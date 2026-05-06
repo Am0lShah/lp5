@@ -1,0 +1,467 @@
+================================================================================
+   PARALLEL BUBBLE SORT AND MERGE SORT USING OPENMP
+   File: 2_parallel_bubble_merge.cpp
+   Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: WHAT THIS PROGRAM DOES
+================================================================================
+
+This program implements and benchmarks four sorting algorithms:
+  1. Sequential Bubble Sort   — standard O(n²) bubble sort
+  2. Parallel Bubble Sort     — odd-even transposition sort using OpenMP
+  3. Sequential Merge Sort    — standard O(n log n) merge sort
+  4. Parallel Merge Sort      — divide-and-conquer with OpenMP sections
+
+It sorts an array of SIZE=10,000 random integers and measures the
+execution time of each approach using omp_get_wtime().
+
+PURPOSE: Demonstrate that parallelism can significantly speed up sorting,
+and compare the speedup between different algorithms.
+
+
+================================================================================
+SECTION 2: HEADERS AND DEFINES
+================================================================================
+
+--------------------------------------------------
+#include <iostream>
+#include <vector>
+#include <cstdlib>
+#include <ctime>
+#include <omp.h>
+--------------------------------------------------
+
+iostream  → cout for output
+vector    → std::vector dynamic array
+cstdlib   → rand(), srand() for random number generation
+ctime     → time(0) for seeding the random number generator
+omp.h     → OpenMP directives and omp_get_wtime()
+
+--------------------------------------------------
+#define SIZE 10000
+--------------------------------------------------
+Preprocessor macro. Replaces every occurrence of SIZE with 10000.
+The array to be sorted has 10,000 elements.
+WHY 10,000: Large enough to show meaningful timing differences between
+sequential and parallel versions.
+
+
+================================================================================
+SECTION 3: SEQUENTIAL BUBBLE SORT
+================================================================================
+
+--------------------------------------------------
+void bubbleSortSeq(vector<int>& arr) {
+    int n = arr.size();
+    for (int i = 0; i < n - 1; i++) {
+        for (int j = 0; j < n - i - 1; j++) {
+            if (arr[j] > arr[j + 1]) {
+                swap(arr[j], arr[j + 1]);
+            }
+        }
+    }
+}
+--------------------------------------------------
+
+HOW BUBBLE SORT WORKS:
+  Repeatedly compares adjacent elements and swaps them if out of order.
+  After each pass, the largest unsorted element "bubbles up" to its
+  correct position at the end.
+
+  Pass 1: Largest element reaches position n-1
+  Pass 2: Second largest reaches position n-2
+  ...
+  After n-1 passes: Array is sorted.
+
+PARAMETERS:
+  vector<int>& arr → Reference to the array (no copy, modifies in place).
+
+OUTER LOOP: for (int i = 0; i < n - 1; i++)
+  → i = pass number (0 to n-2).
+  → After pass i, the last i+1 elements are in their final positions.
+
+INNER LOOP: for (int j = 0; j < n - i - 1; j++)
+  → j = comparison index.
+  → n - i - 1: No need to compare already-sorted tail elements.
+  → Optimization: reduces comparisons each pass.
+
+if (arr[j] > arr[j + 1]) swap(arr[j], arr[j + 1])
+  → If left element > right element, swap them.
+  → swap() is a standard library function (O(1) for integers).
+
+TIME COMPLEXITY: O(n²) — two nested loops, each up to n iterations.
+SPACE COMPLEXITY: O(1) — in-place sorting, no extra memory.
+
+
+================================================================================
+SECTION 4: PARALLEL BUBBLE SORT (ODD-EVEN TRANSPOSITION SORT)
+================================================================================
+
+--------------------------------------------------
+void bubbleSortParallel(vector<int>& arr) {
+    int n = arr.size();
+
+    for (int i = 0; i < n; i++) {
+        // Even phase
+        #pragma omp parallel for
+        for (int j = 0; j < n - 1; j += 2) {
+            if (arr[j] > arr[j + 1]) {
+                swap(arr[j], arr[j + 1]);
+            }
+        }
+
+        // Odd phase
+        #pragma omp parallel for
+        for (int j = 1; j < n - 1; j += 2) {
+            if (arr[j] > arr[j + 1]) {
+                swap(arr[j], arr[j + 1]);
+            }
+        }
+    }
+}
+--------------------------------------------------
+
+WHY CAN'T WE DIRECTLY PARALLELIZE STANDARD BUBBLE SORT?
+  In standard bubble sort, adjacent comparisons share elements:
+    Compare (arr[0], arr[1]), then (arr[1], arr[2]), then (arr[2], arr[3])...
+  arr[1] is used in both the first and second comparison.
+  If two threads swap simultaneously, they'd corrupt the array.
+  → DATA DEPENDENCY prevents direct parallelization.
+
+ODD-EVEN TRANSPOSITION SORT SOLUTION:
+  Split comparisons into two independent phases:
+
+  EVEN PHASE: Compare pairs at even indices: (0,1), (2,3), (4,5), (6,7)...
+    j = 0, 2, 4, 6, ... (j += 2)
+    Each pair is INDEPENDENT — no shared elements between pairs.
+    → Can be parallelized safely!
+
+  ODD PHASE: Compare pairs at odd indices: (1,2), (3,4), (5,6), (7,8)...
+    j = 1, 3, 5, 7, ... (j += 2)
+    Each pair is INDEPENDENT — no shared elements between pairs.
+    → Can be parallelized safely!
+
+  Alternating even and odd phases for n iterations guarantees sorting.
+
+EXAMPLE (array: [5, 3, 1, 4, 2]):
+  Even phase: compare (5,3)→swap, (1,4)→ok, (2 alone)
+    → [3, 5, 1, 4, 2]
+  Odd phase: compare (5,1)→swap, (4,2)→swap
+    → [3, 1, 5, 2, 4]
+  Even phase: compare (3,1)→swap, (5,2)→swap
+    → [1, 3, 2, 5, 4]
+  ... continues until sorted.
+
+#pragma omp parallel for
+  → Distributes the j-loop iterations across threads.
+  → Each thread handles a subset of independent pairs.
+  → No critical section needed — pairs don't share elements.
+
+TIME COMPLEXITY: O(n²) — same as sequential, but constant factor reduced.
+PARALLEL SPEEDUP: Proportional to number of CPU cores.
+
+
+================================================================================
+SECTION 5: MERGE FUNCTION
+================================================================================
+
+--------------------------------------------------
+void merge(vector<int>& arr, int l, int m, int r) {
+    vector<int> left(arr.begin() + l, arr.begin() + m + 1);
+    vector<int> right(arr.begin() + m + 1, arr.begin() + r + 1);
+
+    int i = 0, j = 0, k = l;
+
+    while (i < left.size() && j < right.size()) {
+        if (left[i] <= right[j]) arr[k++] = left[i++];
+        else arr[k++] = right[j++];
+    }
+
+    while (i < left.size()) arr[k++] = left[i++];
+    while (j < right.size()) arr[k++] = right[j++];
+}
+--------------------------------------------------
+
+PURPOSE : Merges two sorted halves of arr[l..m] and arr[m+1..r] into
+          a single sorted segment.
+
+PARAMETERS:
+  arr → The original array (modified in place)
+  l   → Left boundary index
+  m   → Middle index (end of left half)
+  r   → Right boundary index
+
+STEP 1: Copy both halves into temporary arrays.
+  vector<int> left(arr.begin() + l, arr.begin() + m + 1)
+    → Copies arr[l..m] into 'left' vector.
+  vector<int> right(arr.begin() + m + 1, arr.begin() + r + 1)
+    → Copies arr[m+1..r] into 'right' vector.
+  WHY copy: We need the original values while writing merged result back.
+
+STEP 2: Merge by comparing front elements.
+  i = index into left, j = index into right, k = write position in arr.
+  while (i < left.size() && j < right.size())
+    → Compare left[i] and right[j].
+    → Take the smaller one, write to arr[k], advance that pointer.
+    → This produces a sorted merged sequence.
+
+STEP 3: Copy remaining elements.
+  while (i < left.size()) → Copy leftover left elements.
+  while (j < right.size()) → Copy leftover right elements.
+  (Only one of these loops will execute — the other half is exhausted.)
+
+TIME COMPLEXITY: O(n) where n = r - l + 1 (size of the segment).
+SPACE COMPLEXITY: O(n) for the temporary left and right arrays.
+
+
+================================================================================
+SECTION 6: SEQUENTIAL MERGE SORT
+================================================================================
+
+--------------------------------------------------
+void mergeSortSeq(vector<int>& arr, int l, int r) {
+    if (l < r) {
+        int m = (l + r) / 2;
+        mergeSortSeq(arr, l, m);
+        mergeSortSeq(arr, m + 1, r);
+        merge(arr, l, m, r);
+    }
+}
+--------------------------------------------------
+
+HOW MERGE SORT WORKS:
+  Divide-and-conquer algorithm:
+  1. DIVIDE: Split array in half at midpoint m.
+  2. CONQUER: Recursively sort each half.
+  3. COMBINE: Merge the two sorted halves.
+
+  Base case: if (l < r) — when l == r, single element is already sorted.
+
+RECURSION TREE for [5, 3, 1, 4, 2]:
+  [5,3,1,4,2]
+  ├── [5,3,1]
+  │   ├── [5,3]
+  │   │   ├── [5] (base)
+  │   │   └── [3] (base)
+  │   │   merge → [3,5]
+  │   └── [1] (base)
+  │   merge → [1,3,5]
+  └── [4,2]
+      ├── [4] (base)
+      └── [2] (base)
+      merge → [2,4]
+  merge → [1,2,3,4,5]
+
+int m = (l + r) / 2
+  → Integer division gives the midpoint.
+  → Example: l=0, r=4 → m=2.
+
+TIME COMPLEXITY: O(n log n) — log n levels, O(n) work per level.
+SPACE COMPLEXITY: O(n) for temporary arrays during merge.
+
+
+================================================================================
+SECTION 7: PARALLEL MERGE SORT
+================================================================================
+
+--------------------------------------------------
+void mergeSortParallel(vector<int>& arr, int l, int r, int depth) {
+    if (l < r) {
+        int m = (l + r) / 2;
+
+        if (depth <= 0) {
+            mergeSortSeq(arr, l, m);
+            mergeSortSeq(arr, m + 1, r);
+        } else {
+            #pragma omp parallel sections
+            {
+                #pragma omp section
+                mergeSortParallel(arr, l, m, depth - 1);
+
+                #pragma omp section
+                mergeSortParallel(arr, m + 1, r, depth - 1);
+            }
+        }
+
+        merge(arr, l, m, r);
+    }
+}
+--------------------------------------------------
+
+KEY IDEA:
+  The two recursive calls (sort left half, sort right half) are
+  INDEPENDENT — they work on different parts of the array.
+  → They can run in PARALLEL!
+
+PARAMETERS:
+  depth → Controls how many levels of parallelism to use.
+  Called with depth=4 in main().
+
+if (depth <= 0)
+  → When depth reaches 0, fall back to sequential sort.
+  → WHY: Creating threads has overhead. For very small subarrays,
+    the overhead exceeds the benefit of parallelism.
+  → depth=4 means 2^4 = 16 parallel tasks at the deepest parallel level.
+
+#pragma omp parallel sections
+  → Creates a parallel region with multiple sections.
+  → Each section runs in a separate thread.
+
+#pragma omp section
+  → Marks a block of code as one section.
+  → The two sections (left half and right half) run concurrently.
+
+PARALLELISM TREE (depth=4):
+  Level 0: 1 call → splits into 2 parallel calls (depth=3)
+  Level 1: 2 calls → each splits into 2 (depth=2) → 4 total
+  Level 2: 4 calls → each splits into 2 (depth=1) → 8 total
+  Level 3: 8 calls → each splits into 2 (depth=0) → 16 total
+  Level 4: 16 calls → sequential (depth=0)
+
+  Maximum parallelism: 16 simultaneous threads.
+
+merge(arr, l, m, r)
+  → After both halves are sorted (in parallel), merge them.
+  → Merge is sequential — it needs both halves to be complete first.
+  → This is the synchronization point.
+
+TIME COMPLEXITY: O(n log n) — same as sequential.
+PARALLEL SPEEDUP: Up to min(2^depth, num_cores) times faster.
+
+
+================================================================================
+SECTION 8: UTILITY FUNCTIONS
+================================================================================
+
+--------------------------------------------------
+void generateRandom(vector<int>& arr) {
+    for (int& x : arr) {
+        x = rand() % 100000;
+    }
+}
+--------------------------------------------------
+
+PURPOSE : Fills the array with random integers in range [0, 99999].
+
+for (int& x : arr)
+  → Range-based for loop. x is a reference to each element.
+  → Modifies elements in place.
+
+rand() % 100000
+  → rand() generates a pseudo-random integer.
+  → % 100000 limits range to [0, 99999].
+
+WHY RANDOM DATA?
+  Sorting algorithms behave differently on different input patterns.
+  Random data gives a realistic average-case benchmark.
+
+
+================================================================================
+SECTION 9: main() FUNCTION — BENCHMARKING
+================================================================================
+
+--------------------------------------------------
+int main() {
+    vector<int> arr(SIZE), temp;
+
+    srand(time(0));
+    generateRandom(arr);
+
+    double start, end;
+--------------------------------------------------
+
+vector<int> arr(SIZE)  → Array of 10,000 integers.
+vector<int> temp       → Temporary copy for each sort (so all sorts
+                         start with the same unsorted data).
+srand(time(0))         → Seeds random number generator with current time.
+                         Ensures different random data each run.
+generateRandom(arr)    → Fills arr with random values.
+double start, end      → Timing variables (high-precision double).
+
+--------------------------------------------------
+    // -------- Bubble Sort Sequential --------
+    temp = arr;
+    start = omp_get_wtime();
+    bubbleSortSeq(temp);
+    end = omp_get_wtime();
+    cout << "Sequential Bubble Sort Time: " << (end - start) << " sec\n";
+--------------------------------------------------
+
+temp = arr
+  → Makes a fresh copy of the original unsorted array.
+  → Each sort gets the same input for fair comparison.
+
+omp_get_wtime()
+  → OpenMP wall-clock timer. Returns seconds as a double.
+  → High precision (microsecond level).
+  → WHY omp_get_wtime() over clock(): clock() measures CPU time,
+    not wall time. For parallel programs, wall time is more meaningful.
+
+(end - start)
+  → Elapsed time in seconds.
+
+SAME PATTERN for all four sorts:
+  1. temp = arr (fresh copy)
+  2. start = omp_get_wtime()
+  3. Run sort on temp
+  4. end = omp_get_wtime()
+  5. Print (end - start)
+
+EXPECTED RESULTS (approximate for SIZE=10,000):
+  Sequential Bubble Sort:  ~0.5 - 2.0 seconds
+  Parallel Bubble Sort:    ~0.1 - 0.5 seconds  (faster with more cores)
+  Sequential Merge Sort:   ~0.001 - 0.005 seconds
+  Parallel Merge Sort:     ~0.0005 - 0.002 seconds
+
+NOTE: Merge sort is dramatically faster than bubble sort due to
+O(n log n) vs O(n²) complexity.
+
+
+================================================================================
+SECTION 10: ALGORITHM COMPARISON
+================================================================================
+
+  Property          | Bubble Sort (Seq) | Bubble Sort (Par) | Merge (Seq) | Merge (Par)
+  ------------------|-------------------|-------------------|-------------|-------------
+  Time Complexity   | O(n²)             | O(n²)             | O(n log n)  | O(n log n)
+  Space Complexity  | O(1)              | O(1)              | O(n)        | O(n)
+  Parallelism       | None              | Odd-even phases   | None        | Recursive sections
+  Stable Sort?      | Yes               | Yes               | Yes         | Yes
+  In-place?         | Yes               | Yes               | No          | No
+  Best for          | Small arrays,     | Parallel hardware | General     | Multi-core
+                    | nearly sorted     |                   | purpose     | systems
+
+SPEEDUP ANALYSIS:
+  Parallel Bubble Sort speedup ≈ number of CPU cores (for large n).
+  Parallel Merge Sort speedup ≈ min(2^depth, num_cores).
+
+  For n=10,000 and 4 cores:
+    Bubble: ~4x speedup expected
+    Merge: ~4x speedup expected (with depth=4)
+
+
+================================================================================
+SECTION 11: HOW TO COMPILE AND RUN
+================================================================================
+
+COMPILE:
+  g++ -fopenmp 2_parallel_bubble_merge.cpp -o sort_benchmark
+
+  -fopenmp flag enables OpenMP support in GCC.
+  Without it, all #pragma omp directives are ignored (runs sequentially).
+
+RUN:
+  ./sort_benchmark
+
+SET NUMBER OF THREADS (optional):
+  export OMP_NUM_THREADS=4
+  ./sort_benchmark
+
+  Or in code: omp_set_num_threads(4);
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================

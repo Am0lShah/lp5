@@ -1,0 +1,572 @@
+================================================================================
+       IMDB MOVIE REVIEW SENTIMENT CLASSIFICATION
+       Using Deep Neural Network with TF-IDF Vectorization
+       Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: DATASET ANALYSIS — IMDB_Dataset.csv
+================================================================================
+
+The IMDB Movie Review Dataset is a classic NLP benchmark for binary sentiment
+classification. It contains 50,000 movie reviews labeled as positive or negative.
+
+DATASET STRUCTURE:
+------------------
+Columns : 2
+  - review   : Raw text of the movie review (variable length)
+  - sentiment : Label — "positive" or "negative"
+
+DATASET STATISTICS:
+-------------------
+- Total Samples  : ~49,612 (after dropping bad lines and NaN rows)
+- Positive Reviews: ~24,799
+- Negative Reviews: ~24,813
+- Balance         : Nearly perfectly balanced (50/50 split)
+- Task Type       : Binary Classification (positive=1, negative=0)
+
+SAMPLE DATA:
+------------
+  review                                              | sentiment
+  "One of the other reviewers has mentioned that..."  | positive
+  "A wonderful little production..."                  | positive
+  "Basically there's a family where a little boy..."  | negative
+
+KEY CHARACTERISTICS:
+--------------------
+- Reviews contain HTML tags like <br /> that must be cleaned
+- Reviews contain punctuation, numbers, and special characters
+- Reviews vary widely in length (short to very long)
+- Text is case-mixed (uppercase and lowercase)
+- The dataset is balanced, so no class weighting is needed
+
+WHY THIS DATASET?
+-----------------
+Sentiment analysis is a fundamental NLP task. IMDB reviews are ideal because:
+  - They are clearly labeled (positive/negative)
+  - They represent real-world, noisy text data
+  - The balanced split prevents class bias
+  - It's a standard benchmark for comparing NLP models
+
+
+================================================================================
+SECTION 2: STEP 1 — IMPORT LIBRARIES
+================================================================================
+
+--------------------------------------------------
+import numpy as np
+--------------------------------------------------
+PURPOSE : Numerical computing library.
+USE HERE: Array operations, reshaping data for model input.
+
+--------------------------------------------------
+import pandas as pd
+--------------------------------------------------
+PURPOSE : Data manipulation library.
+USE HERE: Loading CSV, cleaning columns, mapping labels.
+
+--------------------------------------------------
+import matplotlib.pyplot as plt
+--------------------------------------------------
+PURPOSE : Plotting library.
+USE HERE: Plotting accuracy curves (Step 10).
+
+--------------------------------------------------
+import re
+--------------------------------------------------
+PURPOSE : Python's built-in Regular Expressions module.
+USE HERE: Cleaning text — removing HTML tags and special characters.
+WHY     : Movie reviews contain HTML like <br />, punctuation, and numbers
+          that add noise and don't contribute to sentiment. Regex lets us
+          remove these patterns efficiently.
+
+--------------------------------------------------
+from sklearn.model_selection import train_test_split
+--------------------------------------------------
+PURPOSE : Splits data into training and testing sets.
+USE HERE: Step 7 — 80% train, 20% test split.
+
+--------------------------------------------------
+from sklearn.feature_extraction.text import TfidfVectorizer
+--------------------------------------------------
+PURPOSE : Converts raw text into numerical TF-IDF feature vectors.
+USE HERE: Step 6 — transforming cleaned reviews into a 5000-feature matrix.
+WHY     : Neural networks cannot process raw text. TF-IDF converts each
+          review into a fixed-size numerical vector representing word
+          importance. This is the core text-to-number conversion step.
+
+--------------------------------------------------
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Dense
+--------------------------------------------------
+PURPOSE : Building the neural network model.
+USE HERE: Steps 8 — constructing the DNN architecture.
+
+
+================================================================================
+SECTION 3: STEP 2 — LOAD DATASET
+================================================================================
+
+--------------------------------------------------
+df = pd.read_csv(
+    "IMDB_Dataset.csv",
+    encoding_errors='ignore',
+    on_bad_lines='skip',
+    engine='python'
+)
+--------------------------------------------------
+PURPOSE : Loads the IMDB CSV file into a DataFrame.
+
+PARAMETERS EXPLAINED:
+  encoding_errors='ignore'
+    → Some characters in reviews may not be valid UTF-8.
+    → 'ignore' skips those characters instead of raising an error.
+    → Without this, the file might fail to load entirely.
+
+  on_bad_lines='skip'
+    → Some rows in the CSV may be malformed (extra commas, missing quotes).
+    → 'skip' silently ignores those rows instead of crashing.
+    → Ensures robustness when loading real-world messy data.
+
+  engine='python'
+    → Uses Python's CSV parser instead of the default C parser.
+    → More flexible and handles edge cases better.
+    → Slightly slower but more robust for messy files.
+
+--------------------------------------------------
+print("Dataset Loaded ✅")
+print(df.head())
+print(df.columns)
+--------------------------------------------------
+PURPOSE : Sanity check — confirms data loaded correctly.
+OUTPUT  : Shows first 5 rows and column names.
+
+
+================================================================================
+SECTION 4: STEP 3 — DATA CLEANING (dropna + unique check)
+================================================================================
+
+--------------------------------------------------
+df = df.dropna()
+--------------------------------------------------
+PURPOSE : Removes any rows with missing (NaN) values.
+WHY     : NaN values in the review or sentiment column would cause errors
+          during text processing or label encoding.
+RESULT  : Clean DataFrame with no missing values.
+
+--------------------------------------------------
+print(df['sentiment'].unique())
+print(df['sentiment'].isnull().sum())
+--------------------------------------------------
+PURPOSE : Verifies the sentiment column contains only valid labels.
+OUTPUT  : ['positive' 'negative'] and 0 (no nulls).
+WHY     : Confirms the data is clean before proceeding.
+
+
+================================================================================
+SECTION 5: STEP 4 — CLEAN TEXT
+================================================================================
+
+--------------------------------------------------
+def clean_text(text):
+    text = str(text)
+    text = text.lower()
+    text = re.sub(r'<.*?>', '', text)
+    text = re.sub(r'[^a-zA-Z ]', '', text)
+    return text
+--------------------------------------------------
+PURPOSE : Preprocesses each review to remove noise.
+
+LINE BY LINE:
+  text = str(text)
+    → Converts to string in case any value is not already a string.
+    → Defensive programming against unexpected data types.
+
+  text = text.lower()
+    → Converts all characters to lowercase.
+    → WHY: "Good" and "good" should be treated as the same word.
+    → Without this, the vocabulary doubles unnecessarily.
+
+  text = re.sub(r'<.*?>', '', text)
+    → Removes HTML tags using regex.
+    → Pattern: <.*?> matches anything between < and > (non-greedy).
+    → Example: "<br />" → "" (empty string)
+    → WHY: Reviews contain HTML formatting that is meaningless for sentiment.
+
+  text = re.sub(r'[^a-zA-Z ]', '', text)
+    → Removes everything EXCEPT letters (a-z, A-Z) and spaces.
+    → Removes: numbers, punctuation, special characters.
+    → Example: "film! 10/10" → "film  "
+    → WHY: Punctuation and numbers don't carry sentiment information
+      in this approach. Keeping only words simplifies the vocabulary.
+
+--------------------------------------------------
+df['review'] = df['review'].apply(clean_text)
+--------------------------------------------------
+PURPOSE : Applies the clean_text function to every review in the DataFrame.
+HOW     : .apply() calls clean_text on each row of the 'review' column.
+RESULT  : All reviews are now lowercase, HTML-free, and contain only letters.
+
+
+================================================================================
+SECTION 6: STEP 5 — CONVERT LABELS
+================================================================================
+
+--------------------------------------------------
+df['sentiment'] = df['sentiment'].map({'positive': 1, 'negative': 0})
+--------------------------------------------------
+PURPOSE : Converts text labels to binary numbers.
+HOW     : .map() replaces each string value with its numeric equivalent.
+  'positive' → 1
+  'negative' → 0
+WHY     : Neural networks require numerical inputs and outputs.
+          Binary classification with sigmoid activation outputs values
+          between 0 and 1, which we compare against 0 or 1 labels.
+
+--------------------------------------------------
+print(df['sentiment'].value_counts())
+--------------------------------------------------
+OUTPUT  : Shows count of 0s and 1s.
+          sentiment
+          0    24813
+          1    24799
+WHY     : Confirms balanced dataset — roughly equal positive and negative
+          reviews. Imbalanced datasets require special handling (class weights,
+          oversampling), but this dataset doesn't need it.
+
+
+================================================================================
+SECTION 7: STEP 6 — TF-IDF VECTORIZATION
+================================================================================
+
+--------------------------------------------------
+vectorizer = TfidfVectorizer(max_features=5000)
+X = vectorizer.fit_transform(df['review']).toarray()
+y = df['sentiment']
+--------------------------------------------------
+PURPOSE : Converts text reviews into numerical feature vectors.
+
+WHAT IS TF-IDF?
+  TF-IDF = Term Frequency × Inverse Document Frequency
+
+  Term Frequency (TF):
+    How often a word appears in a specific document (review).
+    TF(word, doc) = count(word in doc) / total words in doc
+
+  Inverse Document Frequency (IDF):
+    How rare a word is across ALL documents.
+    IDF(word) = log(total docs / docs containing word)
+    Common words like "the", "is" get low IDF (appear everywhere).
+    Rare, meaningful words get high IDF.
+
+  TF-IDF Score = TF × IDF
+    High score = word appears often in THIS review but rarely elsewhere.
+    This highlights words that are DISTINCTIVE to a review.
+
+PARAMETERS EXPLAINED:
+  max_features=5000
+    → Only keeps the top 5000 most important words by TF-IDF score.
+    → The full vocabulary of 50,000 reviews could be 100,000+ words.
+    → Limiting to 5000 reduces dimensionality and computation.
+    → Removes very rare words that don't generalize well.
+
+  fit_transform(df['review'])
+    → fit(): Learns the vocabulary and IDF values from all reviews.
+    → transform(): Converts each review into a 5000-dimensional vector.
+    → Combined in one step for efficiency.
+
+  .toarray()
+    → TF-IDF returns a sparse matrix (most values are 0).
+    → .toarray() converts it to a dense NumPy array.
+    → Required for Keras Dense layers.
+
+RESULT:
+  X → shape (49612, 5000) — each review is a 5000-element vector
+  y → shape (49612,) — binary labels (0 or 1)
+
+
+================================================================================
+SECTION 8: STEP 7 — TRAIN-TEST SPLIT
+================================================================================
+
+--------------------------------------------------
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+--------------------------------------------------
+PURPOSE : Splits data into 80% training and 20% testing.
+RESULT  :
+  X_train → ~39,689 samples × 5000 features
+  X_test  → ~9,923 samples × 5000 features
+  y_train → ~39,689 labels
+  y_test  → ~9,923 labels
+
+WHY random_state=42?
+  Ensures reproducible splits. Same split every run = consistent results.
+
+
+================================================================================
+SECTION 9: STEP 8 — BUILD MODEL
+================================================================================
+
+--------------------------------------------------
+model = Sequential()
+model.add(Dense(128, activation='relu', input_shape=(X_train.shape[1],)))
+model.add(Dense(64, activation='relu'))
+model.add(Dense(1, activation='sigmoid'))
+--------------------------------------------------
+PURPOSE : Builds a 3-layer Deep Neural Network for binary classification.
+
+ARCHITECTURE EXPLAINED:
+
+  Layer 1: Dense(128, activation='relu', input_shape=(5000,))
+    → 128 neurons, each connected to all 5000 input features.
+    → Parameters: 5000 × 128 weights + 128 biases = 640,128 params.
+    → activation='relu': Rectified Linear Unit.
+      f(x) = max(0, x)
+      Outputs 0 for negative inputs, x for positive inputs.
+      WHY ReLU: Prevents vanishing gradient problem. Fast to compute.
+      Introduces non-linearity — without it, stacking layers is useless.
+
+  Layer 2: Dense(64, activation='relu')
+    → 64 neurons, each connected to all 128 neurons from Layer 1.
+    → Parameters: 128 × 64 weights + 64 biases = 8,256 params.
+    → Further extracts abstract features from Layer 1's output.
+    → Progressively compresses information: 5000 → 128 → 64.
+
+  Layer 3: Dense(1, activation='sigmoid')
+    → 1 output neuron — outputs a single probability value.
+    → activation='sigmoid': f(x) = 1 / (1 + e^(-x))
+      Squashes output to range [0, 1].
+      Output > 0.5 → predicted positive (1)
+      Output < 0.5 → predicted negative (0)
+    → WHY sigmoid for binary classification: Outputs a probability,
+      which is directly interpretable as confidence in "positive" class.
+
+TOTAL PARAMETERS: 648,449 (≈ 2.47 MB)
+
+--------------------------------------------------
+model.compile(
+    optimizer='adam',
+    loss='binary_crossentropy',
+    metrics=['accuracy']
+)
+--------------------------------------------------
+PURPOSE : Configures the model for training.
+
+  optimizer='adam'
+    → Adaptive Moment Estimation optimizer.
+    → Automatically adjusts learning rate per parameter.
+    → Best general-purpose optimizer for most tasks.
+
+  loss='binary_crossentropy'
+    → Standard loss function for binary classification.
+    → Formula: -[y*log(p) + (1-y)*log(1-p)]
+      where y = actual label (0 or 1), p = predicted probability.
+    → Penalizes confident wrong predictions heavily.
+    → WHY NOT MSE: Binary crossentropy is designed for probability outputs.
+      It works better with sigmoid activation than MSE.
+
+  metrics=['accuracy']
+    → Tracks classification accuracy during training.
+    → Accuracy = correct predictions / total predictions.
+    → More interpretable than loss for classification tasks.
+
+--------------------------------------------------
+model.summary()
+--------------------------------------------------
+OUTPUT:
+  Layer          | Output Shape | Params
+  Dense (128)    | (None, 128)  | 640,128
+  Dense (64)     | (None, 64)   | 8,256
+  Dense (1)      | (None, 1)    | 65
+  Total params: 648,449
+
+
+================================================================================
+SECTION 10: STEP 9 — TRAIN MODEL
+================================================================================
+
+--------------------------------------------------
+history = model.fit(
+    X_train, y_train,
+    epochs=10,
+    batch_size=32,
+    validation_data=(X_test, y_test)
+)
+--------------------------------------------------
+PURPOSE : Trains the neural network.
+
+PARAMETERS EXPLAINED:
+  epochs=10
+    → Trains for 10 complete passes through the training data.
+    → Fewer epochs than Boston (100) because:
+      1. Dataset is much larger (~40K samples vs ~400)
+      2. TF-IDF features are already well-structured
+      3. Model converges faster on text classification
+
+  batch_size=32
+    → Updates weights after every 32 samples.
+    → With ~39,689 training samples: ~1,241 batches per epoch.
+
+  validation_data=(X_test, y_test)
+    → Uses the test set as validation during training.
+    → Monitors val_accuracy and val_loss each epoch.
+    → NOTE: This is slightly different from validation_split.
+      Here we explicitly pass the test set as validation data.
+      This means the test set is used for monitoring but NOT for
+      weight updates.
+
+ACTUAL TRAINING RESULTS (from notebook output):
+  Epoch 1:  train_acc=0.866, val_acc=0.885
+  Epoch 2:  train_acc=0.907, val_acc=0.886
+  Epoch 3:  train_acc=0.929, val_acc=0.884
+  Epoch 4:  train_acc=0.970, val_acc=0.878  ← val_acc starts dropping
+  Epoch 5:  train_acc=0.993, val_acc=0.877
+  Epoch 6:  train_acc=0.9997, val_acc=0.876
+  Epoch 7:  train_acc=0.9999, val_acc=0.878
+  Epoch 8:  train_acc=1.000, val_acc=0.879
+  Epoch 9:  train_acc=1.000, val_acc=0.879
+  Epoch 10: train_acc=1.000, val_acc=0.879
+
+OBSERVATION — OVERFITTING:
+  After epoch 2-3, training accuracy approaches 100% but validation
+  accuracy plateaus around 88%. This is classic overfitting:
+  - The model memorizes training data
+  - But generalizes to ~88% on unseen data
+  - Fix: Add Dropout layers, use Early Stopping, reduce model size
+
+
+================================================================================
+SECTION 11: STEP 10 — PLOT ACCURACY GRAPH
+================================================================================
+
+--------------------------------------------------
+plt.plot(history.history['accuracy'], label='Training Accuracy')
+plt.plot(history.history['val_accuracy'], label='Validation Accuracy')
+plt.title("Accuracy Graph")
+plt.xlabel("Epochs")
+plt.ylabel("Accuracy")
+plt.legend()
+plt.show()
+--------------------------------------------------
+PURPOSE : Visualizes training vs validation accuracy over epochs.
+
+HOW TO INTERPRET:
+  - Training accuracy rises steeply → model is learning
+  - Validation accuracy rises then plateaus → generalization limit reached
+  - Large gap between train and val accuracy → OVERFITTING
+  - Both curves rising together → healthy training
+  - Both curves flat and low → UNDERFITTING
+
+
+================================================================================
+SECTION 12: STEP 11 — FINAL ACCURACY
+================================================================================
+
+--------------------------------------------------
+loss, accuracy = model.evaluate(X_test, y_test)
+print("\nFinal Accuracy:", accuracy)
+--------------------------------------------------
+PURPOSE : Evaluates the trained model on the test set.
+OUTPUT  : Final Accuracy: 0.8792 (approximately 87.92%)
+
+INTERPRETATION:
+  - The model correctly classifies ~88% of unseen movie reviews.
+  - This is a strong baseline for a simple DNN with TF-IDF features.
+  - State-of-the-art models (BERT, etc.) achieve ~95%+ on this dataset.
+
+
+================================================================================
+SECTION 13: COMPLETE WORKFLOW SUMMARY
+================================================================================
+
+  RAW CSV (50,000 reviews × 2 cols)
+         │
+         ▼
+  [Step 2] Load with pd.read_csv() (handle encoding errors, bad lines)
+         │
+         ▼
+  [Step 3] Drop NaN rows → clean DataFrame
+         │
+         ▼
+  [Step 4] clean_text(): lowercase + remove HTML + remove non-letters
+         │
+         ▼
+  [Step 5] Map labels: 'positive'→1, 'negative'→0
+         │
+         ▼
+  [Step 6] TF-IDF Vectorization → X: (49612, 5000), y: (49612,)
+         │
+         ▼
+  [Step 7] Train-Test Split → 80% train (~39K), 20% test (~10K)
+         │
+         ▼
+  [Step 8] Build DNN: Dense(128,relu) → Dense(64,relu) → Dense(1,sigmoid)
+         │
+         ▼
+  [Step 9] Compile: Adam, binary_crossentropy, accuracy
+         │
+         ▼
+  [Step 10] Train: 10 epochs, batch_size=32, validation_data=test
+         │
+         ▼
+  [Step 11] Plot accuracy curves → diagnose overfitting
+         │
+         ▼
+  [Step 12] Evaluate → Final Accuracy ≈ 87.92%
+
+
+================================================================================
+SECTION 14: KEY CONCEPTS EXPLAINED
+================================================================================
+
+WHAT IS SENTIMENT ANALYSIS?
+-----------------------------
+The task of determining the emotional tone (positive/negative/neutral)
+of a piece of text. Applications: product reviews, social media monitoring,
+customer feedback analysis.
+
+WHAT IS TF-IDF?
+----------------
+A numerical statistic that reflects how important a word is to a document
+in a collection. It balances word frequency (TF) with rarity across
+documents (IDF). Words like "the" get low scores; distinctive words like
+"masterpiece" or "terrible" get high scores.
+
+WHY NOT USE WORD EMBEDDINGS (Word2Vec, GloVe)?
+-----------------------------------------------
+TF-IDF is simpler and faster. For a basic DNN, it works well.
+Word embeddings capture semantic meaning (king-man+woman=queen) but
+require more complex architectures (RNNs, Transformers) to fully exploit.
+
+WHAT IS BINARY CROSSENTROPY?
+------------------------------
+The standard loss function for binary classification.
+It measures the difference between predicted probabilities and true labels.
+Formula: Loss = -[y*log(p) + (1-y)*log(1-p)]
+  - If y=1 (positive) and p=0.9: Loss = -log(0.9) ≈ 0.105 (small, good)
+  - If y=1 (positive) and p=0.1: Loss = -log(0.1) ≈ 2.303 (large, bad)
+
+WHAT IS SIGMOID ACTIVATION?
+-----------------------------
+f(x) = 1 / (1 + e^(-x))
+Maps any real number to (0, 1).
+Used in the output layer for binary classification.
+Output represents the probability of the positive class.
+
+OVERFITTING IN THIS MODEL:
+---------------------------
+The model achieves 100% training accuracy but only 88% test accuracy.
+This means it memorized the training data rather than learning general
+patterns. Solutions:
+  1. Dropout: Randomly disable neurons during training
+  2. L2 Regularization: Penalize large weights
+  3. Early Stopping: Stop training when val_accuracy stops improving
+  4. More data: Harder to overfit with more examples
+  5. Simpler model: Fewer neurons/layers
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================

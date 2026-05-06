@@ -1,0 +1,677 @@
+================================================================================
+       BOSTON HOUSING PRICE PREDICTION USING DEEP NEURAL NETWORK
+       Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: DATASET ANALYSIS — 1_boston_housing.csv
+================================================================================
+
+The Boston Housing Dataset is a classic regression benchmark dataset originally
+collected by the U.S. Census Service. It contains 506 rows (samples) and 14
+columns (13 features + 1 target variable).
+
+COLUMNS / FEATURES:
+--------------------
+1.  CRIM    — Per capita crime rate by town.
+              Higher crime → lower house prices. Range: 0.006 to 88.97.
+
+2.  ZN      — Proportion of residential land zoned for lots over 25,000 sq.ft.
+              Larger residential zones → generally higher prices.
+
+3.  INDUS   — Proportion of non-retail business acres per town.
+              More industrial land → more pollution → lower prices.
+
+4.  CHAS    — Charles River dummy variable.
+              1 = tract bounds the river, 0 = does not.
+              Binary feature. River proximity → higher prices.
+
+5.  NOX     — Nitric oxide concentration (parts per 10 million).
+              Air pollution indicator. Higher NOX → lower prices.
+
+6.  RM      — Average number of rooms per dwelling.
+              More rooms → larger house → higher price. Strong positive correlation.
+
+7.  AGE     — Proportion of owner-occupied units built prior to 1940.
+              Older buildings → lower prices generally.
+
+8.  DIS     — Weighted distances to five Boston employment centres.
+              Farther from jobs → lower desirability in some cases.
+
+9.  RAD     — Index of accessibility to radial highways.
+              Higher accessibility → can mean more noise/pollution.
+
+10. TAX     — Full-value property-tax rate per $10,000.
+              Higher tax → lower net value for buyers.
+
+11. PTRATIO — Pupil-teacher ratio by town.
+              Higher ratio → worse schools → lower prices.
+
+12. B       — 1000(Bk - 0.63)^2 where Bk = proportion of Black residents.
+              Historical demographic variable included in original dataset.
+
+13. LSTAT   — % lower status of the population.
+              Higher LSTAT → lower socioeconomic status → lower prices.
+              Strong negative correlation with MEDV.
+
+TARGET VARIABLE:
+----------------
+14. MEDV    — Median value of owner-occupied homes in $1000s.
+              This is what we are trying to PREDICT.
+              Range: 5.0 to 50.0 (in thousands of dollars).
+              Example: MEDV = 24 means median house price = $24,000.
+
+DATASET STATISTICS:
+-------------------
+- Total Samples  : 506
+- Features       : 13 (all numerical)
+- Target         : 1 continuous variable (MEDV)
+- Task Type      : Regression (predicting a continuous value)
+- Missing Values : None (clean dataset)
+
+KEY OBSERVATIONS FROM DATA:
+----------------------------
+- CRIM ranges widely (0.006 to 88.97) → needs normalization
+- RM (rooms) is strongly positively correlated with MEDV
+- LSTAT is strongly negatively correlated with MEDV
+- CHAS is binary (0 or 1) — only a few houses border the Charles River
+- Some MEDV values are capped at 50.0 (censored data)
+
+
+================================================================================
+SECTION 2: IMPORTS — LINE BY LINE EXPLANATION
+================================================================================
+
+--------------------------------------------------
+import numpy as np
+--------------------------------------------------
+PURPOSE : Imports NumPy, the fundamental library for numerical computing in Python.
+USE HERE: Used internally by pandas and sklearn for array operations.
+          Also used for array manipulations like np.array, np.reshape, etc.
+WHY     : Neural networks work on numerical arrays. NumPy provides fast,
+          memory-efficient n-dimensional arrays (ndarray).
+
+--------------------------------------------------
+import pandas as pd
+--------------------------------------------------
+PURPOSE : Imports Pandas, the data manipulation and analysis library.
+USE HERE: Loading the CSV file into a DataFrame, inspecting data, splitting
+          features and target.
+WHY     : DataFrames provide labeled rows/columns, making it easy to select
+          specific columns (like dropping "MEDV") and inspect data.
+
+--------------------------------------------------
+import matplotlib.pyplot as plt
+--------------------------------------------------
+PURPOSE : Imports Matplotlib's pyplot module for creating visualizations.
+USE HERE: Plotting training loss and validation loss curves (Step 10).
+WHY     : Visual feedback on training progress helps diagnose overfitting,
+          underfitting, and convergence behavior.
+
+--------------------------------------------------
+from sklearn.model_selection import train_test_split
+--------------------------------------------------
+PURPOSE : Imports the function to split data into training and testing sets.
+USE HERE: Step 4 — splitting X and y into X_train, X_test, y_train, y_test.
+WHY     : We must evaluate the model on data it has NEVER seen during training.
+          This simulates real-world performance. Without this split, the model
+          could memorize training data (overfitting) and appear perfect.
+
+--------------------------------------------------
+from sklearn.preprocessing import StandardScaler
+--------------------------------------------------
+PURPOSE : Imports StandardScaler for feature normalization/standardization.
+USE HERE: Step 5 — scaling X_train and X_test.
+WHY     : Neural networks are sensitive to the scale of input features.
+          Features like TAX (range: 187–711) and NOX (range: 0.38–0.87) are
+          on very different scales. Without scaling, the optimizer struggles
+          to find the minimum efficiently. StandardScaler transforms each
+          feature to have mean=0 and standard deviation=1.
+
+--------------------------------------------------
+import tensorflow as tf
+--------------------------------------------------
+PURPOSE : Imports TensorFlow, the deep learning framework developed by Google.
+USE HERE: Backend engine for building and training the neural network.
+WHY     : TensorFlow provides automatic differentiation (autograd), GPU
+          acceleration, and optimized implementations of neural network ops.
+
+--------------------------------------------------
+from tensorflow.keras.models import Sequential
+--------------------------------------------------
+PURPOSE : Imports the Sequential model class from Keras (TensorFlow's high-level API).
+USE HERE: Building the neural network layer by layer.
+WHY     : Sequential model is the simplest way to build a neural network where
+          layers are stacked one after another in a linear sequence.
+          Data flows: Input → Layer1 → Layer2 → ... → Output.
+
+--------------------------------------------------
+from tensorflow.keras.layers import Dense
+--------------------------------------------------
+PURPOSE : Imports the Dense (fully connected) layer.
+USE HERE: Adding layers to the neural network.
+WHY     : In a Dense layer, every neuron is connected to every neuron in the
+          previous layer. This is the standard building block of feedforward
+          neural networks. Each connection has a learnable weight.
+
+
+================================================================================
+SECTION 3: STEP 2 — LOAD DATASET
+================================================================================
+
+--------------------------------------------------
+df = pd.read_csv("1_boston_housing.csv")
+--------------------------------------------------
+PURPOSE : Reads the CSV file into a Pandas DataFrame called 'df'.
+HOW     : pd.read_csv() parses the file, uses the first row as column headers,
+          and stores each row as a record.
+RESULT  : df is a 506×14 table with columns:
+          CRIM, ZN, INDUS, CHAS, NOX, RM, AGE, DIS, RAD, TAX, PTRATIO, B, LSTAT, MEDV
+
+--------------------------------------------------
+df.columns = df.columns.str.replace('"', '')
+--------------------------------------------------
+PURPOSE : Removes any stray double-quote characters from column names.
+WHY     : Some CSV files (especially exported from Excel or certain tools)
+          wrap column names in quotes like "CRIM", "ZN". This line strips
+          those quotes so column access like df["MEDV"] works correctly.
+HOW     : .str accessor applies string methods to each column name.
+          .replace('"', '') replaces every " character with nothing (empty string).
+
+--------------------------------------------------
+df.head()
+--------------------------------------------------
+PURPOSE : Displays the first 5 rows of the DataFrame.
+USE     : Quick sanity check — confirms data loaded correctly, column names
+          are clean, and values look reasonable.
+OUTPUT  : Shows CRIM, ZN, INDUS, ... MEDV for first 5 houses.
+
+
+================================================================================
+SECTION 4: STEP 3 — SPLIT FEATURES AND TARGET
+================================================================================
+
+--------------------------------------------------
+X = df.drop("MEDV", axis=1)
+--------------------------------------------------
+PURPOSE : Creates the feature matrix X by removing the target column.
+HOW     : df.drop("MEDV", axis=1) removes the column named "MEDV".
+          axis=1 means we're dropping a column (axis=0 would drop a row).
+RESULT  : X is a 506×13 DataFrame containing all input features.
+WHY     : The model learns patterns from these 13 features to predict MEDV.
+
+--------------------------------------------------
+y = df["MEDV"]
+--------------------------------------------------
+PURPOSE : Creates the target vector y containing the house prices.
+HOW     : Selects only the "MEDV" column from the DataFrame.
+RESULT  : y is a 506-element Series with values like 24.0, 21.6, 34.7, etc.
+WHY     : This is what the model will be trained to predict.
+
+--------------------------------------------------
+print(X.shape, y.shape)
+--------------------------------------------------
+PURPOSE : Prints the dimensions of X and y.
+OUTPUT  : (506, 13) (506,)
+          → 506 samples, 13 features in X
+          → 506 target values in y
+WHY     : Confirms the split was done correctly before proceeding.
+
+
+================================================================================
+SECTION 5: STEP 4 — TRAIN-TEST SPLIT
+================================================================================
+
+--------------------------------------------------
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+--------------------------------------------------
+PURPOSE : Splits data into training set (80%) and testing set (20%).
+
+PARAMETERS:
+  X, y          → The feature matrix and target vector to split.
+  test_size=0.2 → 20% of data goes to test set = ~101 samples.
+                  80% goes to training set = ~404 samples.
+  random_state=42 → Sets a seed for the random number generator.
+                    Ensures the same split every time you run the code.
+                    42 is a common convention (arbitrary choice).
+
+RESULT:
+  X_train → 404 rows × 13 columns (training features)
+  X_test  → 102 rows × 13 columns (testing features)
+  y_train → 404 values (training targets)
+  y_test  → 102 values (testing targets)
+
+WHY THIS MATTERS:
+  - Training set: Model learns weights from this data.
+  - Test set: Evaluates how well the model generalizes to NEW, unseen data.
+  - Without a test set, you cannot know if the model is overfitting.
+  - Overfitting = model memorizes training data but fails on new data.
+
+
+================================================================================
+SECTION 6: STEP 5 — FEATURE SCALING
+================================================================================
+
+--------------------------------------------------
+scaler = StandardScaler()
+--------------------------------------------------
+PURPOSE : Creates a StandardScaler object.
+HOW     : StandardScaler standardizes features using the formula:
+          z = (x - mean) / standard_deviation
+          After scaling: each feature has mean ≈ 0 and std ≈ 1.
+WHY     : Neural networks use gradient descent for optimization. If features
+          have very different scales, the loss surface becomes elongated and
+          gradient descent takes many more steps to converge (or may not
+          converge at all). Scaling makes the optimization landscape more
+          uniform and spherical, leading to faster and more stable training.
+
+--------------------------------------------------
+X_train = scaler.fit_transform(X_train)
+--------------------------------------------------
+PURPOSE : Fits the scaler on training data AND transforms it.
+HOW     : fit() → computes mean and std for each of the 13 features
+                  using ONLY the training data.
+          transform() → applies z = (x - mean) / std to each value.
+CRITICAL: We fit ONLY on training data. This prevents "data leakage" —
+          the model should have no knowledge of test data statistics
+          during training.
+
+--------------------------------------------------
+X_test = scaler.transform(X_test)
+--------------------------------------------------
+PURPOSE : Transforms test data using the SAME mean and std computed from training.
+WHY     : We use transform() (NOT fit_transform()) on test data.
+          If we re-fit on test data, we'd be using test statistics, which
+          would be cheating — in production, you won't have test data stats.
+          The test set must be scaled with training set parameters.
+
+
+================================================================================
+SECTION 7: STEP 6 — BUILD DEEP NEURAL NETWORK
+================================================================================
+
+--------------------------------------------------
+model = Sequential()
+--------------------------------------------------
+PURPOSE : Creates an empty Sequential neural network model.
+HOW     : Sequential means layers are added one by one in order.
+          Data flows forward through each layer: input → hidden → output.
+ANALOGY : Think of it as a pipeline where each stage processes and passes
+          data to the next stage.
+
+--------------------------------------------------
+model.add(Dense(1, input_shape=(X_train.shape[1],), activation='linear'))
+--------------------------------------------------
+PURPOSE : Adds a single Dense (fully connected) output layer.
+
+PARAMETERS EXPLAINED:
+  1 (units)              → Only 1 neuron in this layer.
+                           Since we're predicting a single value (house price),
+                           we need exactly 1 output neuron.
+
+  input_shape=(X_train.shape[1],)
+                         → Tells Keras the shape of input data.
+                           X_train.shape[1] = 13 (number of features).
+                           So input_shape=(13,) means each sample has 13 values.
+                           The comma makes it a tuple: (13,) not (13).
+
+  activation='linear'   → Linear activation: output = input (no transformation).
+                           f(x) = x
+                           Used for regression tasks where output can be any
+                           real number (not bounded like sigmoid 0-1).
+                           For classification, you'd use 'relu', 'sigmoid', etc.
+
+NOTE: This single-neuron linear model is mathematically equivalent to
+      Linear Regression: y = w1*x1 + w2*x2 + ... + w13*x13 + bias
+      It's a good baseline before adding complexity.
+
+--------------------------------------------------
+model.compile(
+    optimizer='adam',
+    loss='mse',
+    metrics=['mae']
+)
+--------------------------------------------------
+PURPOSE : Configures the model for training.
+
+PARAMETERS EXPLAINED:
+
+  optimizer='adam'
+    → Adam (Adaptive Moment Estimation) is an advanced gradient descent optimizer.
+    → Combines the benefits of:
+        - Momentum: remembers past gradients to smooth updates
+        - RMSProp: adapts learning rate per parameter
+    → Automatically adjusts learning rate during training.
+    → Default learning rate = 0.001.
+    → Works well for most problems without manual tuning.
+    → Alternative: 'sgd' (Stochastic Gradient Descent) — simpler but slower.
+
+  loss='mse'
+    → Mean Squared Error: MSE = (1/n) * Σ(y_actual - y_predicted)²
+    → Standard loss function for regression problems.
+    → Penalizes large errors more heavily (due to squaring).
+    → The optimizer minimizes this value during training.
+    → Why not MAE? MSE is differentiable everywhere, making gradient
+      computation easier. MAE has a non-differentiable point at 0.
+
+  metrics=['mae']
+    → Mean Absolute Error: MAE = (1/n) * Σ|y_actual - y_predicted|
+    → Tracked during training for human-readable evaluation.
+    → MAE is in the same units as the target (thousands of dollars).
+    → Example: MAE = 3.5 means predictions are off by $3,500 on average.
+    → Unlike loss (MSE), MAE is not used for backpropagation — only for
+      monitoring.
+
+--------------------------------------------------
+model.summary()
+--------------------------------------------------
+PURPOSE : Prints a summary of the model architecture.
+OUTPUT  : Shows layer names, output shapes, and number of parameters.
+          For this model:
+          - Dense layer: 13 inputs × 1 neuron = 13 weights + 1 bias = 14 params
+          - Total trainable parameters: 14
+WHY     : Helps verify the model structure before training.
+
+
+================================================================================
+SECTION 8: STEP 7 — TRAIN MODEL
+================================================================================
+
+--------------------------------------------------
+history = model.fit(
+    X_train, y_train,
+    epochs=100,
+    batch_size=16,
+    validation_split=0.2,
+    verbose=1
+)
+--------------------------------------------------
+PURPOSE : Trains the neural network on the training data.
+
+PARAMETERS EXPLAINED:
+
+  X_train, y_train
+    → The training features and labels the model learns from.
+
+  epochs=100
+    → One epoch = one complete pass through the entire training dataset.
+    → With 100 epochs, the model sees all training data 100 times.
+    → Each epoch: forward pass → compute loss → backpropagation → update weights.
+    → More epochs = more learning, but risk of overfitting.
+
+  batch_size=16
+    → Instead of updating weights after seeing ALL training samples (batch GD)
+      or after EACH sample (SGD), mini-batch GD updates after every 16 samples.
+    → With ~323 training samples (after validation split), there are ~20 batches
+      per epoch.
+    → Smaller batch = noisier but faster updates, better generalization.
+    → Larger batch = smoother updates, but may overfit and needs more memory.
+    → 16 or 32 are common choices.
+
+  validation_split=0.2
+    → Reserves 20% of training data as a validation set.
+    → This data is NOT used for weight updates — only for monitoring.
+    → Allows tracking val_loss and val_mae during training.
+    → Helps detect overfitting: if train_loss keeps decreasing but val_loss
+      starts increasing, the model is overfitting.
+
+  verbose=1
+    → Controls training output verbosity.
+    → 0 = silent, 1 = progress bar per epoch, 2 = one line per epoch.
+
+RETURN VALUE:
+  history → A History object containing:
+    - history.history['loss']     → training MSE per epoch
+    - history.history['val_loss'] → validation MSE per epoch
+    - history.history['mae']      → training MAE per epoch
+    - history.history['val_mae']  → validation MAE per epoch
+
+TRAINING PROCESS (What happens internally):
+  1. Forward Pass: Input data flows through the network → prediction made.
+  2. Loss Computation: MSE calculated between prediction and actual value.
+  3. Backpropagation: Gradient of loss w.r.t. each weight is computed
+     using the chain rule of calculus.
+  4. Weight Update: Adam optimizer updates weights to reduce loss.
+  5. Repeat for all batches → one epoch complete.
+  6. Repeat for 100 epochs.
+
+
+================================================================================
+SECTION 9: STEP 8 — EVALUATE MODEL
+================================================================================
+
+--------------------------------------------------
+loss, mae = model.evaluate(X_test, y_test)
+--------------------------------------------------
+PURPOSE : Evaluates the trained model on the test set (unseen data).
+HOW     : Runs a forward pass on X_test, computes MSE (loss) and MAE.
+          No weight updates happen during evaluation.
+RETURNS : loss = MSE on test data, mae = MAE on test data.
+
+--------------------------------------------------
+print("Test Loss (MSE):", loss)
+print("Test MAE:", mae)
+--------------------------------------------------
+PURPOSE : Displays the final performance metrics.
+INTERPRETATION:
+  - Test Loss (MSE): Lower is better. Measures average squared error.
+  - Test MAE: More interpretable. If MAE = 3.5, predictions are off by
+    $3,500 on average (since MEDV is in $1000s).
+  - Compare train MAE vs test MAE:
+    → Similar values → good generalization
+    → Train MAE much lower → overfitting
+    → Both high → underfitting (model too simple)
+
+
+================================================================================
+SECTION 10: STEP 9 — PREDICTIONS
+================================================================================
+
+--------------------------------------------------
+y_pred = model.predict(X_test)
+--------------------------------------------------
+PURPOSE : Generates predictions for all test samples.
+HOW     : Runs a forward pass through the trained network for each test sample.
+RESULT  : y_pred is a 2D array of shape (102, 1) — one prediction per sample.
+          Each value is the predicted median house price in $1000s.
+
+--------------------------------------------------
+for i in range(5):
+    print(f"Actual: {y_test.iloc[i]:.2f} | Predicted: {y_pred[i][0]:.2f}")
+--------------------------------------------------
+PURPOSE : Compares actual vs predicted values for the first 5 test samples.
+HOW     :
+  y_test.iloc[i]   → Gets the i-th actual value using integer-based indexing.
+                     .iloc is needed because y_test is a pandas Series with
+                     non-sequential index after train_test_split.
+  y_pred[i][0]     → Gets the i-th prediction. [i] selects the row,
+                     [0] selects the single value (since shape is (n,1)).
+  :.2f             → Formats the float to 2 decimal places.
+
+EXAMPLE OUTPUT:
+  Actual: 23.60 | Predicted: 24.12
+  Actual: 32.40 | Predicted: 30.87
+  ...
+WHY     : Gives a human-readable sanity check of model performance.
+
+
+================================================================================
+SECTION 11: STEP 10 — PLOT TRAINING GRAPHS
+================================================================================
+
+--------------------------------------------------
+plt.plot(history.history['loss'], label='Training Loss')
+plt.plot(history.history['val_loss'], label='Validation Loss')
+--------------------------------------------------
+PURPOSE : Plots training and validation loss curves over epochs.
+HOW     :
+  history.history['loss']     → List of 100 MSE values (one per epoch) on
+                                 training data.
+  history.history['val_loss'] → List of 100 MSE values on validation data.
+  label=...                   → Text for the legend.
+
+--------------------------------------------------
+plt.legend()
+plt.title("Loss Graph")
+plt.xlabel("Epochs")
+plt.ylabel("Loss")
+plt.show()
+--------------------------------------------------
+PURPOSE : Adds labels, title, and displays the plot.
+
+HOW TO INTERPRET THE LOSS GRAPH:
+  ┌─────────────────────────────────────────────────────────┐
+  │ GOOD TRAINING:                                          │
+  │   Both curves decrease and converge close together.     │
+  │   Small gap between train and val loss.                 │
+  │                                                         │
+  │ OVERFITTING:                                            │
+  │   Train loss keeps decreasing.                          │
+  │   Val loss starts increasing after some point.          │
+  │   Large gap between the two curves.                     │
+  │   Fix: Add Dropout, reduce model complexity, more data. │
+  │                                                         │
+  │ UNDERFITTING:                                           │
+  │   Both curves are high and plateau early.               │
+  │   Model is too simple to capture patterns.              │
+  │   Fix: Add more layers/neurons, train longer.           │
+  └─────────────────────────────────────────────────────────┘
+
+
+================================================================================
+SECTION 12: COMPLETE WORKFLOW SUMMARY
+================================================================================
+
+  RAW CSV DATA (506 rows × 14 cols)
+         │
+         ▼
+  [Step 2] Load with pd.read_csv()
+         │
+         ▼
+  [Step 3] Separate Features (X: 13 cols) and Target (y: MEDV)
+         │
+         ▼
+  [Step 4] Train-Test Split → 80% train (404), 20% test (102)
+         │
+         ▼
+  [Step 5] StandardScaler → Normalize features (mean=0, std=1)
+         │
+         ▼
+  [Step 6] Build Model: Sequential → Dense(1, linear)
+         │
+         ▼
+  [Step 7] Compile: Adam optimizer, MSE loss, MAE metric
+         │
+         ▼
+  [Step 8] Train: 100 epochs, batch_size=16, val_split=0.2
+         │
+         ▼
+  [Step 9] Evaluate on test set → MSE, MAE
+         │
+         ▼
+  [Step 10] Predict → Compare actual vs predicted
+         │
+         ▼
+  [Step 11] Plot loss curves → Diagnose training behavior
+
+
+================================================================================
+SECTION 13: KEY CONCEPTS EXPLAINED
+================================================================================
+
+WHAT IS A NEURAL NETWORK?
+--------------------------
+A neural network is a computational model inspired by the human brain.
+It consists of layers of interconnected "neurons" (mathematical functions).
+Each neuron computes: output = activation(weights · inputs + bias)
+The network learns by adjusting weights to minimize prediction error.
+
+WHAT IS BACKPROPAGATION?
+-------------------------
+The algorithm used to train neural networks.
+1. Forward pass: compute prediction.
+2. Compute loss (error between prediction and actual).
+3. Backward pass: compute gradient of loss w.r.t. each weight using
+   the chain rule of calculus.
+4. Update weights: w = w - learning_rate × gradient
+This process repeats until the loss is minimized.
+
+WHAT IS GRADIENT DESCENT?
+--------------------------
+An optimization algorithm that iteratively moves weights in the direction
+that reduces the loss function.
+- Imagine a hilly landscape; gradient descent finds the valley (minimum).
+- Learning rate controls step size: too large = overshooting, too small = slow.
+
+WHY SINGLE NEURON = LINEAR REGRESSION?
+---------------------------------------
+A Dense layer with 1 neuron and linear activation computes:
+  output = w1*x1 + w2*x2 + ... + w13*x13 + bias
+This is exactly the equation of multiple linear regression.
+The neural network framework just provides a convenient way to train it
+using gradient descent (Adam optimizer) instead of the closed-form solution.
+
+WHY STANDARDIZE FEATURES?
+--------------------------
+Consider CRIM (0.006 to 88.97) vs NOX (0.38 to 0.87).
+Without scaling, the gradient for CRIM's weight will be ~100x larger than
+for NOX's weight, causing unstable training. After StandardScaler, both
+features have the same scale, and gradients are balanced.
+
+WHAT IS OVERFITTING?
+---------------------
+When a model learns the training data TOO well — including noise and
+random fluctuations — and fails to generalize to new data.
+Signs: Low train loss, high test loss.
+Prevention: More data, dropout, regularization, simpler model.
+
+WHAT IS UNDERFITTING?
+----------------------
+When a model is too simple to capture the underlying patterns in data.
+Signs: High train loss AND high test loss.
+Prevention: More layers, more neurons, more epochs, better features.
+
+
+================================================================================
+SECTION 14: NOTE ON CODE STRUCTURE (DUPLICATE CODE)
+================================================================================
+
+The provided code has a structural issue: the model is built and compiled
+TWICE (once before Step 6 label, and once in Step 6 itself). The second
+definition OVERWRITES the first. Similarly, model.fit() is called twice.
+
+The EFFECTIVE code that actually runs is:
+  1. First model.fit() (100 epochs, no batch_size, val_split=0.05) runs
+     but its history is overwritten.
+  2. Second model definition (same architecture) replaces the first.
+  3. Second model.fit() (100 epochs, batch_size=16, val_split=0.2) is
+     the one whose history is used for plotting.
+
+In a clean implementation, the model should be defined and trained only once.
+
+
+================================================================================
+SECTION 15: EXPECTED RESULTS
+================================================================================
+
+For this simple linear model on Boston Housing data:
+  - Test MAE: approximately 3.0 to 4.5 (predictions off by $3,000–$4,500)
+  - Test MSE: approximately 20 to 35
+  - R² Score: approximately 0.65 to 0.75
+
+To improve performance, you could:
+  1. Add hidden layers with ReLU activation (true deep learning):
+       model.add(Dense(64, activation='relu'))
+       model.add(Dense(32, activation='relu'))
+       model.add(Dense(1, activation='linear'))
+  2. Add Dropout layers to prevent overfitting.
+  3. Use more epochs with early stopping.
+  4. Try feature engineering (polynomial features, interaction terms).
+  5. Use a more complex optimizer or tune the learning rate.
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================

@@ -1,0 +1,588 @@
+================================================================================
+       GOOGLE STOCK PRICE PREDICTION USING RECURRENT NEURAL NETWORK (RNN)
+       Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: DATASET ANALYSIS — Google_Stock_Price.csv
+================================================================================
+
+The Google Stock Price Dataset contains historical daily stock price data
+for Google (ticker: GOOGL) from Yahoo Finance.
+
+DATASET STRUCTURE:
+------------------
+The CSV has a non-standard multi-row header:
+  Row 1: Price, Adj Close, Close, High, Low, Open, Volume
+  Row 2: Ticker, GOOGL, GOOGL, GOOGL, GOOGL, GOOGL, GOOGL
+  Row 3: Date (empty header for date column)
+  Row 4+: Actual data rows
+
+COLUMNS:
+--------
+  Date     : Trading date (e.g., 2020-01-02 00:00:00+00:00)
+  Adj Close: Adjusted closing price (accounts for splits/dividends)
+  Close    : Closing price of the day
+  High     : Highest price during the day
+  Low      : Lowest price during the day
+  Open     : Opening price of the day  ← THIS IS WHAT WE PREDICT
+  Volume   : Number of shares traded
+
+SAMPLE DATA:
+------------
+  Date       | Open    | Close   | High    | Low     | Volume
+  2020-01-02 | 67.42   | 68.43   | 68.43   | 67.32   | 27,278,000
+  2020-01-03 | 67.40   | 68.08   | 68.69   | 67.37   | 23,408,000
+  2020-01-06 | 67.58   | 69.89   | 69.92   | 67.55   | 46,768,000
+
+WHAT WE PREDICT:
+----------------
+  - Target: The 'Open' price (opening price of each trading day)
+  - Task Type: Time Series Regression (predicting a continuous value)
+  - Approach: Use the last 60 days of Open prices to predict the next day's
+    Open price.
+
+WHY OPEN PRICE?
+---------------
+  - The opening price is set before trading begins each day
+  - It reflects overnight news and pre-market sentiment
+  - Predicting it helps traders plan their day's strategy
+  - It's a single, clean numerical value — ideal for RNN regression
+
+NOTE ON DATA CLEANING:
+----------------------
+  The CSV has non-numeric rows (ticker row "GOOGL", date header row).
+  The code uses pd.to_numeric(..., errors='coerce').dropna() to handle this,
+  converting non-numeric values to NaN and then dropping them.
+
+
+================================================================================
+SECTION 2: STEP 1 — IMPORT LIBRARIES
+================================================================================
+
+--------------------------------------------------
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import MinMaxScaler
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Dense, SimpleRNN
+--------------------------------------------------
+
+numpy as np
+  → Array operations, reshaping data for RNN input format.
+
+pandas as pd
+  → Loading CSV, extracting the 'Open' column.
+
+matplotlib.pyplot as plt
+  → Plotting real vs predicted stock prices.
+
+MinMaxScaler (from sklearn.preprocessing)
+  → Normalizes data to [0, 1] range.
+  → Different from StandardScaler (which gives mean=0, std=1).
+  → WHY MinMax for time series: Preserves the relative ordering of values,
+    which is important for sequential data. Also ensures all values are
+    in [0,1] which works well with tanh activation in RNNs.
+
+Sequential
+  → Linear stack of layers model.
+
+Dense
+  → Fully connected output layer.
+
+SimpleRNN
+  → Simple Recurrent Neural Network layer.
+  → Processes sequences by maintaining a hidden state.
+  → The core layer for time series prediction.
+
+
+================================================================================
+SECTION 3: STEP 2 — LOAD DATASET
+================================================================================
+
+--------------------------------------------------
+df = pd.read_csv("Google_Stock_Price.csv", thousands=',')
+data = df['Open'].values.reshape(-1, 1)
+--------------------------------------------------
+
+pd.read_csv("Google_Stock_Price.csv", thousands=',')
+  → Loads the CSV file.
+  → thousands=',' : Treats commas as thousands separators in numbers.
+    Example: "27,278,000" → 27278000 (integer).
+    Without this, volume numbers would be read as strings.
+
+df['Open'].values
+  → Extracts the 'Open' column as a NumPy array.
+  → .values converts from pandas Series to NumPy array.
+
+.reshape(-1, 1)
+  → Reshapes from 1D array (n,) to 2D column vector (n, 1).
+  → WHY: MinMaxScaler and Keras expect 2D input.
+  → -1 means "infer this dimension automatically".
+
+
+================================================================================
+SECTION 4: STEP 3 — SCALE DATA
+================================================================================
+
+--------------------------------------------------
+scaler = MinMaxScaler(feature_range=(0,1))
+data = pd.to_numeric(df['Open'], errors='coerce').dropna().values.reshape(-1, 1)
+data_scaled = scaler.fit_transform(data)
+--------------------------------------------------
+
+MinMaxScaler(feature_range=(0,1))
+  → Creates a scaler that maps values to [0, 1].
+  → Formula: x_scaled = (x - x_min) / (x_max - x_min)
+  → After scaling: minimum value → 0.0, maximum value → 1.0.
+
+pd.to_numeric(df['Open'], errors='coerce')
+  → Converts the 'Open' column to numeric values.
+  → errors='coerce': Non-numeric values (like "GOOGL" ticker row) become NaN.
+  → WHY: The CSV has non-numeric header rows that need to be removed.
+
+.dropna()
+  → Removes NaN values (the non-numeric rows that were coerced to NaN).
+  → Ensures only valid numeric stock prices remain.
+
+.values.reshape(-1, 1)
+  → Converts to 2D NumPy array for scaler.
+
+scaler.fit_transform(data)
+  → fit(): Learns the min and max of the Open price data.
+  → transform(): Scales all values to [0, 1].
+  → Combined in one step.
+
+WHY SCALE FOR RNN?
+  RNNs use tanh activation (output range: -1 to 1) or sigmoid (0 to 1).
+  Unscaled stock prices (e.g., 67 to 3000) would cause:
+  - Gradient explosion during backpropagation
+  - Slow convergence
+  - Numerical instability
+  Scaling to [0, 1] ensures stable training.
+
+
+================================================================================
+SECTION 5: STEP 4 — TRAIN-TEST SPLIT
+================================================================================
+
+--------------------------------------------------
+train_size = int(len(data_scaled) * 0.8)
+train_data = data_scaled[:train_size]
+test_data = data_scaled[train_size:]
+--------------------------------------------------
+
+PURPOSE : Splits the time series into 80% training and 20% testing.
+
+CRITICAL DIFFERENCE FROM RANDOM SPLIT:
+  For time series data, we NEVER shuffle or randomly split.
+  WHY: The model must learn from PAST data to predict FUTURE data.
+  If we randomly split, the model could "see" future data during training,
+  which is data leakage — it would give unrealistically good results.
+
+  CORRECT approach: Take the first 80% as training, last 20% as testing.
+  This simulates real-world usage: train on historical data, predict future.
+
+train_size = int(len(data_scaled) * 0.8)
+  → Calculates the index at 80% of the dataset.
+  → int() truncates to integer (no fractional index).
+
+train_data = data_scaled[:train_size]
+  → First 80% of data (chronologically earlier).
+
+test_data = data_scaled[train_size:]
+  → Last 20% of data (chronologically later).
+
+
+================================================================================
+SECTION 6: STEP 5 — CREATE SEQUENCES (SLIDING WINDOW)
+================================================================================
+
+--------------------------------------------------
+def create_dataset(dataset):
+    X = []
+    y = []
+    for i in range(60, len(dataset)):
+        X.append(dataset[i-60:i, 0])
+        y.append(dataset[i, 0])
+    return np.array(X), np.array(y)
+
+X_train, y_train = create_dataset(train_data)
+X_test, y_test = create_dataset(test_data)
+--------------------------------------------------
+
+PURPOSE : Creates input-output pairs using a sliding window of 60 time steps.
+
+HOW IT WORKS:
+  The function creates sequences where:
+  - Input (X): 60 consecutive days of Open prices
+  - Output (y): The Open price on day 61
+
+  Example with window=60:
+    X[0] = [day1, day2, ..., day60]  →  y[0] = day61
+    X[1] = [day2, day3, ..., day61]  →  y[1] = day62
+    X[2] = [day3, day4, ..., day62]  →  y[2] = day63
+    ...
+
+  This is called a "sliding window" approach.
+
+WHY 60 DAYS?
+  - 60 trading days ≈ 3 months of market data.
+  - Captures quarterly trends, seasonal patterns.
+  - Long enough to capture trends, short enough to avoid too-distant history.
+  - Common choice in stock prediction literature.
+
+LOOP EXPLANATION:
+  for i in range(60, len(dataset)):
+    → Starts at index 60 (first valid window).
+    → Goes to the end of the dataset.
+
+  X.append(dataset[i-60:i, 0])
+    → Takes 60 values before index i.
+    → [:, 0] selects the first (only) column.
+    → Appends as a list of 60 values.
+
+  y.append(dataset[i, 0])
+    → Takes the value AT index i (the next day's price).
+    → This is what we want to predict.
+
+  np.array(X), np.array(y)
+    → Converts Python lists to NumPy arrays.
+    → X shape: (n_samples, 60)
+    → y shape: (n_samples,)
+
+
+================================================================================
+SECTION 7: STEP 6 — RESHAPE FOR RNN INPUT
+================================================================================
+
+--------------------------------------------------
+X_train = np.reshape(X_train, (X_train.shape[0], X_train.shape[1], 1))
+X_test = np.reshape(X_test, (X_test.shape[0], X_test.shape[1], 1))
+--------------------------------------------------
+
+PURPOSE : Reshapes X from 2D to 3D for RNN input.
+
+WHY 3D INPUT?
+  RNN layers in Keras expect input shape: (samples, timesteps, features)
+  - samples   : Number of sequences (training examples)
+  - timesteps : Length of each sequence (60 days)
+  - features  : Number of features per timestep (1 — just Open price)
+
+BEFORE reshape: X_train shape = (n_samples, 60)
+AFTER reshape : X_train shape = (n_samples, 60, 1)
+
+X_train.shape[0] → number of samples (rows)
+X_train.shape[1] → number of timesteps (60)
+1                → number of features per timestep
+
+WHY features=1?
+  We're only using the Open price as input.
+  A more sophisticated model might use [Open, Close, Volume, High, Low]
+  giving features=5, but this model uses only Open price.
+
+
+================================================================================
+SECTION 8: STEP 7 — BUILD RNN MODEL
+================================================================================
+
+--------------------------------------------------
+model = Sequential()
+model.add(SimpleRNN(50, return_sequences=True, input_shape=(60,1)))
+model.add(SimpleRNN(50))
+model.add(Dense(1))
+model.compile(optimizer='adam', loss='mean_squared_error')
+model.summary()
+--------------------------------------------------
+
+LAYER 1: SimpleRNN(50, return_sequences=True, input_shape=(60,1))
+  50              → 50 RNN units (hidden state size).
+  return_sequences=True
+    → Returns the hidden state at EVERY timestep (not just the last).
+    → Output shape: (batch, 60, 50) — 50 values for each of 60 timesteps.
+    → WHY: Needed when stacking RNN layers. The next RNN layer needs
+      a sequence as input, not just the final state.
+  input_shape=(60,1)
+    → 60 timesteps, 1 feature per timestep.
+  Parameters: (1+50+1)*50 = 2,600
+    → input_size=1, hidden_size=50, bias=1
+    → Formula: (input_size + hidden_size + 1) * hidden_size
+
+HOW SimpleRNN WORKS:
+  At each timestep t:
+    h_t = tanh(W_x * x_t + W_h * h_{t-1} + b)
+  where:
+    x_t    = input at time t (today's price)
+    h_{t-1} = hidden state from previous timestep (memory)
+    W_x    = input weight matrix
+    W_h    = recurrent weight matrix (connects past to present)
+    b      = bias
+    tanh   = activation function (output range: -1 to 1)
+
+  The hidden state h_t acts as "memory" — it carries information
+  from previous timesteps forward.
+
+LAYER 2: SimpleRNN(50)
+  → Second RNN layer with 50 units.
+  → return_sequences=False (default) — only returns the LAST hidden state.
+  → Output shape: (batch, 50) — single vector of 50 values.
+  → Parameters: (50+50+1)*50 = 5,050
+  → WHY second RNN layer: Learns higher-level temporal patterns.
+    Layer 1: Short-term patterns (day-to-day changes)
+    Layer 2: Longer-term trends (weekly/monthly patterns)
+
+LAYER 3: Dense(1)
+  → Single output neuron — predicts the next day's Open price.
+  → No activation (linear) — regression output can be any value.
+  → Parameters: 50*1 + 1 = 51
+
+MODEL SUMMARY:
+  Layer        | Output Shape  | Params
+  SimpleRNN(50)| (None,60,50)  | 2,600
+  SimpleRNN(50)| (None,50)     | 5,050
+  Dense(1)     | (None,1)      | 51
+  TOTAL PARAMS: 7,701 (30.08 KB)
+
+COMPILE:
+  optimizer='adam'
+    → Adam optimizer for gradient descent.
+
+  loss='mean_squared_error'
+    → MSE: average of (actual - predicted)² values.
+    → Standard loss for regression.
+    → No metrics specified — loss itself is the metric.
+
+
+================================================================================
+SECTION 9: STEP 8 — TRAIN MODEL
+================================================================================
+
+--------------------------------------------------
+model.fit(X_train, y_train, epochs=20, batch_size=32)
+--------------------------------------------------
+
+PURPOSE : Trains the RNN on historical stock price sequences.
+
+PARAMETERS:
+  epochs=20
+    → 20 complete passes through training data.
+    → Stock price data is relatively small, so 20 epochs is reasonable.
+
+  batch_size=32
+    → Updates weights after every 32 sequences.
+
+NOTE: No validation_data here — training is done without monitoring
+      validation loss. The test set is used separately for prediction.
+
+ACTUAL TRAINING RESULTS (from notebook output):
+  Epoch 1:  loss=0.0180
+  Epoch 2:  loss=0.000639
+  Epoch 3:  loss=0.000661
+  ...
+  Epoch 12: loss=0.000381
+  Epoch 13: loss=0.000369
+  ...
+  Epoch 20: loss=0.000653
+
+OBSERVATIONS:
+  - Loss drops dramatically from epoch 1 (0.018) to epoch 2 (0.00064).
+  - After epoch 2, loss fluctuates around 0.0004-0.0008.
+  - This suggests the model converges quickly.
+  - The loss values are in scaled space [0,1], so they appear small.
+
+
+================================================================================
+SECTION 10: STEP 9 — PREDICT AND INVERSE TRANSFORM
+================================================================================
+
+--------------------------------------------------
+predicted = model.predict(X_test)
+predicted = scaler.inverse_transform(predicted)
+real = scaler.inverse_transform(y_test.reshape(-1,1))
+--------------------------------------------------
+
+model.predict(X_test)
+  → Generates predictions for all test sequences.
+  → Output: scaled values in [0, 1].
+
+scaler.inverse_transform(predicted)
+  → Converts scaled predictions back to original price scale.
+  → Formula: x_original = x_scaled * (x_max - x_min) + x_min
+  → WHY: We need actual dollar values for meaningful comparison.
+  → Without this, we'd compare 0.73 vs 0.75 instead of $2,800 vs $2,900.
+
+y_test.reshape(-1,1)
+  → Reshapes y_test from (n,) to (n,1) for inverse_transform.
+  → inverse_transform requires 2D input.
+
+scaler.inverse_transform(y_test.reshape(-1,1))
+  → Converts actual test values back to original price scale.
+  → Now both predicted and real are in dollars.
+
+
+================================================================================
+SECTION 11: STEP 10 — PLOT RESULTS
+================================================================================
+
+--------------------------------------------------
+plt.plot(real, color='red', label='Real Price')
+plt.plot(predicted, color='blue', label='Predicted Price')
+plt.title("Google Stock Price Prediction (RNN)")
+plt.xlabel("Time")
+plt.ylabel("Price")
+plt.legend()
+plt.show()
+--------------------------------------------------
+
+PURPOSE : Visualizes actual vs predicted stock prices.
+
+HOW TO INTERPRET THE GRAPH:
+  - Red line: Actual Google stock prices (ground truth)
+  - Blue line: RNN's predicted prices
+  - Good model: Blue line closely follows red line
+  - The graph shows predictions over the test period (last 20% of data)
+
+WHAT TO LOOK FOR:
+  - Does the model capture the general trend (up/down)?
+  - Does it lag behind sudden price changes?
+  - Are there large deviations at volatile periods?
+
+TYPICAL RNN BEHAVIOR ON STOCK DATA:
+  - RNNs tend to predict "smoothed" versions of the actual price
+  - They capture trends well but miss sharp spikes
+  - The prediction often lags by 1-2 days (follows rather than predicts)
+
+
+================================================================================
+SECTION 12: COMPLETE WORKFLOW SUMMARY
+================================================================================
+
+  GOOGLE STOCK CSV (daily Open prices, 2020-present)
+         │
+         ▼
+  [Step 2] Load CSV → extract 'Open' column
+         │
+         ▼
+  [Step 3] Clean non-numeric rows → MinMaxScaler → scale to [0,1]
+         │
+         ▼
+  [Step 4] Chronological split: 80% train, 20% test (NO shuffling)
+         │
+         ▼
+  [Step 5] Sliding window (60 days):
+           X = [day1..day60] → y = day61
+           X = [day2..day61] → y = day62
+           ...
+         │
+         ▼
+  [Step 6] Reshape X: (n, 60) → (n, 60, 1) for RNN input
+         │
+         ▼
+  [Step 7] Build RNN:
+           SimpleRNN(50, return_seq=True) → SimpleRNN(50) → Dense(1)
+         │
+         ▼
+  [Step 8] Compile: Adam, MSE loss
+         │
+         ▼
+  [Step 9] Train: 20 epochs, batch_size=32
+         │
+         ▼
+  [Step 10] Predict → inverse_transform → back to dollar values
+         │
+         ▼
+  [Step 11] Plot: Real (red) vs Predicted (blue) prices
+
+
+================================================================================
+SECTION 13: KEY CONCEPTS EXPLAINED
+================================================================================
+
+WHAT IS A RECURRENT NEURAL NETWORK (RNN)?
+-------------------------------------------
+A neural network designed for sequential data (time series, text, audio).
+Unlike feedforward networks, RNNs have "memory" — they pass information
+from one timestep to the next via a hidden state.
+
+At each timestep: h_t = tanh(W_x * x_t + W_h * h_{t-1} + b)
+The hidden state h_t carries information from all previous timesteps.
+
+WHY RNN FOR STOCK PRICES?
+--------------------------
+Stock prices are sequential — today's price depends on yesterday's price,
+last week's trend, etc. RNNs are designed to capture these temporal
+dependencies. A regular Dense network treats each day independently,
+ignoring the sequential nature of the data.
+
+WHAT IS A SLIDING WINDOW?
+---------------------------
+A technique for converting a time series into supervised learning format.
+We use a fixed-size window (60 days) to create input-output pairs:
+  Input: [day1, day2, ..., day60]  →  Output: day61
+  Input: [day2, day3, ..., day61]  →  Output: day62
+This allows the model to learn "given the last 60 days, predict tomorrow."
+
+WHY MINMAX SCALING (NOT STANDARD SCALING)?
+--------------------------------------------
+MinMaxScaler: x_scaled = (x - x_min) / (x_max - x_min) → [0, 1]
+StandardScaler: x_scaled = (x - mean) / std → approximately [-3, 3]
+
+For RNNs with tanh activation (output: -1 to 1):
+  MinMax [0,1] fits naturally within tanh's output range.
+  StandardScaler values can be outside tanh's effective range.
+Also, MinMax preserves the relative ordering of prices, which is
+important for time series where the sequence matters.
+
+WHAT IS return_sequences=True?
+--------------------------------
+By default, an RNN layer only returns the hidden state at the LAST timestep.
+With return_sequences=True, it returns the hidden state at EVERY timestep.
+
+Without return_sequences: output shape = (batch, 50)
+With return_sequences=True: output shape = (batch, 60, 50)
+
+This is required when stacking RNN layers, because the second RNN layer
+needs a sequence (60 timesteps) as input, not just a single vector.
+
+LIMITATIONS OF SIMPLE RNN:
+----------------------------
+SimpleRNN suffers from the "vanishing gradient" problem:
+  - Gradients become very small when backpropagating through many timesteps
+  - The model "forgets" information from distant past
+  - For 60 timesteps, information from day 1 barely influences the output
+
+Better alternatives:
+  - LSTM (Long Short-Term Memory): Uses gates to control information flow
+  - GRU (Gated Recurrent Unit): Simpler version of LSTM
+  Both solve the vanishing gradient problem and are preferred in practice.
+
+CAN WE ACTUALLY PREDICT STOCK PRICES?
+---------------------------------------
+Stock prices are influenced by:
+  - Company earnings, news, management decisions
+  - Macroeconomic factors (interest rates, inflation)
+  - Market sentiment, social media
+  - Random events (pandemics, geopolitical events)
+
+A model trained only on historical prices captures PATTERNS but cannot
+predict EVENTS. The model learns "if prices went up for 60 days, they
+tend to continue up" — momentum patterns. But it cannot predict a sudden
+crash due to unexpected news.
+
+This is an educational exercise demonstrating RNN capabilities.
+Real trading systems use much more sophisticated approaches.
+
+INVERSE TRANSFORM — WHY IS IT NECESSARY?
+------------------------------------------
+The model was trained on scaled data [0, 1].
+Predictions are also in scaled space [0, 1].
+To compare with actual prices (in dollars), we must reverse the scaling:
+  x_original = x_scaled * (x_max - x_min) + x_min
+This converts 0.73 back to, say, $2,847.
+Without inverse transform, we'd be comparing meaningless scaled values.
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================

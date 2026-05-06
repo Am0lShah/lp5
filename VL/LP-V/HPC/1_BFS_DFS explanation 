@@ -1,0 +1,509 @@
+================================================================================
+   PARALLEL BFS AND DFS USING OPENMP
+   File: 1_BFS_DFS.cpp
+   Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: WHAT THIS PROGRAM DOES
+================================================================================
+
+This program implements two fundamental graph traversal algorithms —
+Breadth-First Search (BFS) and Depth-First Search (DFS) — using OpenMP
+to parallelize the traversal across multiple CPU threads.
+
+GRAPH USED (from comments at bottom of file):
+       0
+      / \
+     1   2
+    / \   \
+   3   4   5
+
+  6 vertices, 5 edges, undirected graph.
+  Starting vertex: 0
+
+EXPECTED OUTPUT:
+  Parallel BFS Traversal: 0 1 2 3 4 5   (level by level)
+  Parallel DFS Traversal: 0 1 3 4 2 5   (depth first, order may vary)
+
+
+================================================================================
+SECTION 2: HEADERS AND INCLUDES
+================================================================================
+
+--------------------------------------------------
+#include <iostream>
+--------------------------------------------------
+Standard I/O library. Provides cout, cin for printing and reading.
+
+--------------------------------------------------
+#include <vector>
+--------------------------------------------------
+Provides std::vector — a dynamic array.
+Used for: adjacency list (vector<vector<int>>) and visited[] array.
+
+--------------------------------------------------
+#include <queue>
+--------------------------------------------------
+Provides std::queue — a FIFO (First In, First Out) data structure.
+Used in BFS to process nodes level by level.
+
+--------------------------------------------------
+#include <omp.h>
+--------------------------------------------------
+OpenMP header. Provides:
+  - #pragma omp directives for parallelism
+  - Runtime functions like omp_get_wtime()
+  - Thread management functions
+
+--------------------------------------------------
+using namespace std;
+--------------------------------------------------
+Avoids writing std:: prefix before every standard library name.
+
+
+================================================================================
+SECTION 3: GRAPH CLASS — DATA MEMBERS AND CONSTRUCTOR
+================================================================================
+
+--------------------------------------------------
+class Graph {
+    int V;
+    vector<vector<int>> adj;
+--------------------------------------------------
+
+int V
+  → Number of vertices in the graph.
+
+vector<vector<int>> adj
+  → Adjacency list representation of the graph.
+  → adj[i] = list of all neighbors of vertex i.
+  → Example for the tree above:
+      adj[0] = {1, 2}
+      adj[1] = {0, 3, 4}
+      adj[2] = {0, 5}
+      adj[3] = {1}
+      adj[4] = {1}
+      adj[5] = {2}
+  → WHY adjacency list over adjacency matrix?
+    Space: O(V+E) vs O(V²). For sparse graphs, list is much more efficient.
+
+--------------------------------------------------
+Graph(int V) {
+    this->V = V;
+    adj.resize(V);
+}
+--------------------------------------------------
+Constructor: Initializes the graph with V vertices.
+  this->V = V   → Assigns parameter V to member variable V.
+  adj.resize(V) → Creates V empty vectors (one per vertex).
+
+
+================================================================================
+SECTION 4: addEdge() — BUILDING THE GRAPH
+================================================================================
+
+--------------------------------------------------
+void addEdge(int u, int v) {
+    adj[u].push_back(v);
+    adj[v].push_back(u); // undirected graph
+}
+--------------------------------------------------
+
+PURPOSE : Adds an undirected edge between vertices u and v.
+
+adj[u].push_back(v)  → v is a neighbor of u
+adj[v].push_back(u)  → u is a neighbor of v (undirected = both directions)
+
+WHY UNDIRECTED?
+  In an undirected graph, if you can go from u to v, you can also go from
+  v to u. Both directions must be stored in the adjacency list.
+  For a directed graph, only adj[u].push_back(v) would be needed.
+
+
+================================================================================
+SECTION 5: PARALLEL BFS — parallelBFS()
+================================================================================
+
+WHAT IS BFS?
+  Breadth-First Search explores a graph level by level.
+  Starting from a source node, it visits all neighbors first,
+  then their neighbors, and so on.
+  Uses a QUEUE (FIFO) data structure.
+
+  For the tree above starting at 0:
+    Level 0: Visit 0
+    Level 1: Visit 1, 2
+    Level 2: Visit 3, 4, 5
+  Output: 0 1 2 3 4 5
+
+--------------------------------------------------
+void parallelBFS(int start) {
+    vector<bool> visited(V, false);
+    queue<int> q;
+
+    visited[start] = true;
+    q.push(start);
+
+    cout << "\nParallel BFS Traversal: ";
+--------------------------------------------------
+
+vector<bool> visited(V, false)
+  → Boolean array of size V, all initialized to false.
+  → Tracks which vertices have been visited to avoid revisiting.
+
+queue<int> q
+  → The BFS queue. Stores vertices to be processed.
+
+visited[start] = true  → Mark starting vertex as visited.
+q.push(start)          → Add starting vertex to queue.
+
+--------------------------------------------------
+    while (!q.empty()) {
+        int size = q.size();
+--------------------------------------------------
+
+while (!q.empty())
+  → Keep processing until the queue is empty (all reachable nodes visited).
+
+int size = q.size()
+  → Captures the number of nodes at the CURRENT level.
+  → This is the key to level-by-level BFS parallelism.
+  → We process exactly 'size' nodes in parallel (current level),
+    then move to the next level.
+
+--------------------------------------------------
+        #pragma omp parallel for
+        for (int i = 0; i < size; i++) {
+            int node = -1;
+
+            #pragma omp critical
+            {
+                if (!q.empty()) {
+                    node = q.front();
+                    q.pop();
+                    cout << node << " ";
+                }
+            }
+--------------------------------------------------
+
+#pragma omp parallel for
+  → Distributes the 'size' iterations across multiple threads.
+  → Each thread handles some of the current-level nodes.
+  → WHY parallel: All nodes at the same BFS level are independent —
+    they don't depend on each other's results.
+
+int node = -1
+  → Local variable per thread. Initialized to -1 (sentinel value).
+
+#pragma omp critical
+  → Only ONE thread can execute this block at a time.
+  → WHY critical here:
+    1. std::queue is NOT thread-safe. Concurrent push/pop causes corruption.
+    2. cout is not thread-safe — concurrent output causes garbled text.
+  → The critical section ensures safe queue access and output.
+
+node = q.front(); q.pop()
+  → Dequeues the front node.
+  → front() reads, pop() removes.
+
+--------------------------------------------------
+            if (node != -1) {
+                for (int neighbor : adj[node]) {
+                    if (!visited[neighbor]) {
+                        #pragma omp critical
+                        {
+                            if (!visited[neighbor]) {
+                                visited[neighbor] = true;
+                                q.push(neighbor);
+                            }
+                        }
+                    }
+                }
+            }
+--------------------------------------------------
+
+if (node != -1)
+  → Only process if this thread successfully dequeued a node.
+  → A thread might get node=-1 if the queue was empty when it tried.
+
+for (int neighbor : adj[node])
+  → Iterate over all neighbors of the current node.
+
+if (!visited[neighbor])  [OUTER CHECK]
+  → Quick check before entering critical section.
+  → Optimization: avoids unnecessary critical section overhead.
+
+#pragma omp critical { if (!visited[neighbor]) { ... } }
+  → DOUBLE-CHECKED LOCKING pattern.
+  → WHY check twice?
+    Thread A and Thread B might both see !visited[neighbor] = true
+    simultaneously (before either enters critical section).
+    Without the inner check, both would mark it visited and enqueue it,
+    causing duplicate processing.
+  → Inner check inside critical ensures only ONE thread marks and enqueues.
+
+visited[neighbor] = true  → Mark as visited.
+q.push(neighbor)          → Add to queue for next level processing.
+
+
+================================================================================
+SECTION 6: PARALLEL DFS — parallelDFSUtil() and parallelDFS()
+================================================================================
+
+WHAT IS DFS?
+  Depth-First Search explores as far as possible along each branch
+  before backtracking.
+  Uses RECURSION (or explicit STACK).
+
+  For the tree above starting at 0:
+    Visit 0 → go deep to 1 → go deep to 3 → backtrack → 4 → backtrack
+    → backtrack to 0 → go to 2 → go to 5
+  Output: 0 1 3 4 2 5 (order may vary with parallelism)
+
+--------------------------------------------------
+void parallelDFSUtil(int node, vector<bool> &visited) {
+    bool alreadyVisited;
+
+    #pragma omp critical
+    {
+        alreadyVisited = visited[node];
+        if (!visited[node]) {
+            visited[node] = true;
+            cout << node << " ";
+        }
+    }
+
+    if (alreadyVisited) return;
+--------------------------------------------------
+
+bool alreadyVisited
+  → Local variable to capture visited status inside critical section.
+
+#pragma omp critical { ... }
+  → Atomically checks and marks the node as visited.
+  → WHY critical: Multiple threads might try to visit the same node
+    simultaneously. Without critical, two threads could both see
+    visited[node]=false and both print/mark it.
+
+if (alreadyVisited) return
+  → If this node was already visited by another thread, stop recursion.
+  → Prevents infinite loops and duplicate processing.
+
+--------------------------------------------------
+    #pragma omp parallel for
+    for (int i = 0; i < adj[node].size(); i++) {
+        int neighbor = adj[node][i];
+
+        if (!visited[neighbor]) {
+            #pragma omp task
+            parallelDFSUtil(neighbor, visited);
+        }
+    }
+--------------------------------------------------
+
+#pragma omp parallel for
+  → Distributes neighbor processing across threads.
+  → Each neighbor can be explored by a different thread.
+
+if (!visited[neighbor])
+  → Quick check to avoid spawning tasks for already-visited nodes.
+
+#pragma omp task
+  → Creates an OpenMP TASK for each unvisited neighbor.
+  → A task is a unit of work that can be executed by any available thread.
+  → WHY tasks for DFS: DFS is recursive and irregular — tasks are ideal
+    for recursive parallelism where the work tree is unknown in advance.
+  → The task calls parallelDFSUtil recursively for the neighbor.
+
+--------------------------------------------------
+void parallelDFS(int start) {
+    vector<bool> visited(V, false);
+
+    cout << "\nParallel DFS Traversal: ";
+
+    #pragma omp parallel
+    {
+        #pragma omp single
+        {
+            parallelDFSUtil(start, visited);
+        }
+    }
+
+    cout << endl;
+}
+--------------------------------------------------
+
+#pragma omp parallel
+  → Creates a team of threads (parallel region).
+  → All threads enter this block.
+
+#pragma omp single
+  → Only ONE thread executes the enclosed block.
+  → The other threads wait (implicit barrier at end of single).
+  → WHY single: We only want to call parallelDFSUtil ONCE for the start node.
+    Without single, all threads would call it simultaneously.
+  → The tasks spawned inside parallelDFSUtil are then picked up by
+    the waiting threads in the parallel region.
+
+TASK EXECUTION FLOW:
+  1. Thread 0 enters single, calls parallelDFSUtil(0, visited)
+  2. parallelDFSUtil(0) spawns tasks for neighbors 1 and 2
+  3. Thread 1 picks up task for neighbor 1, Thread 2 picks up task for 2
+  4. Thread 1 calls parallelDFSUtil(1), spawns tasks for 3 and 4
+  5. All tasks complete recursively
+  6. Parallel region ends
+
+
+================================================================================
+SECTION 7: main() FUNCTION
+================================================================================
+
+--------------------------------------------------
+int main() {
+    int V, E;
+
+    cout << "Enter number of vertices: ";
+    cin >> V;
+
+    Graph g(V);
+
+    cout << "Enter number of edges: ";
+    cin >> E;
+
+    cout << "Enter edges (u v):\n";
+    for (int i = 0; i < E; i++) {
+        int u, v;
+        cin >> u >> v;
+        g.addEdge(u, v);
+    }
+
+    int start;
+    cout << "Enter starting vertex: ";
+    cin >> start;
+
+    g.parallelBFS(start);
+    g.parallelDFS(start);
+
+    return 0;
+}
+--------------------------------------------------
+
+STEP BY STEP:
+  1. Read V (number of vertices) → create Graph g(V)
+  2. Read E (number of edges)
+  3. Loop E times: read edge (u,v) → call g.addEdge(u,v)
+  4. Read starting vertex
+  5. Run parallelBFS(start) → prints BFS traversal
+  6. Run parallelDFS(start) → prints DFS traversal
+
+SAMPLE INPUT/OUTPUT:
+  Enter number of vertices: 6
+  Enter number of edges: 5
+  Enter edges (u v):
+  0 1
+  0 2
+  1 3
+  1 4
+  2 5
+  Enter starting vertex: 0
+
+  Parallel BFS Traversal: 0 1 2 3 4 5
+  Parallel DFS Traversal: 0 1 3 4 2 5
+
+
+================================================================================
+SECTION 8: OPENMP CONCEPTS USED
+================================================================================
+
+WHAT IS OPENMP?
+  Open Multi-Processing (OpenMP) is an API for shared-memory parallel
+  programming in C, C++, and Fortran. It uses compiler directives
+  (#pragma omp ...) to parallelize code.
+
+KEY DIRECTIVES USED:
+
+  #pragma omp parallel for
+    → Splits loop iterations across available threads.
+    → Each thread executes a subset of iterations.
+    → Threads run simultaneously on different CPU cores.
+
+  #pragma omp critical
+    → Mutual exclusion — only one thread at a time.
+    → Protects shared resources (queue, visited array, cout).
+    → Equivalent to a mutex/lock.
+
+  #pragma omp parallel
+    → Creates a team of threads. All threads execute the block.
+
+  #pragma omp single
+    → Only one thread executes the block. Others wait.
+    → Used to initialize tasks without duplication.
+
+  #pragma omp task
+    → Creates a deferred unit of work.
+    → Any idle thread in the parallel region can execute it.
+    → Ideal for recursive algorithms like DFS.
+
+HOW TO COMPILE:
+  g++ -fopenmp 1_BFS_DFS.cpp -o bfs_dfs
+  ./bfs_dfs
+
+
+================================================================================
+SECTION 9: BFS vs DFS COMPARISON
+================================================================================
+
+  Property          | BFS                    | DFS
+  ------------------|------------------------|------------------------
+  Data Structure    | Queue (FIFO)           | Stack / Recursion
+  Traversal Order   | Level by level         | Deep first, then back
+  Parallelism       | Level-parallel         | Task-parallel (recursive)
+  Memory Usage      | O(V) for queue         | O(V) for recursion stack
+  Finds Shortest    | Yes (unweighted)       | No
+  Path?             |                        |
+  Use Cases         | Shortest path, social  | Topological sort, cycle
+                    | networks, web crawling | detection, maze solving
+
+PARALLEL BFS STRATEGY:
+  Process all nodes at the same level simultaneously.
+  Nodes at the same level are independent — no data dependencies.
+  After all level-k nodes are processed, move to level k+1.
+
+PARALLEL DFS STRATEGY:
+  Each branch of the DFS tree can be explored independently.
+  Use OpenMP tasks to spawn recursive calls in parallel.
+  Critical sections protect the shared visited[] array.
+
+
+================================================================================
+SECTION 10: DOUBLE-CHECKED LOCKING PATTERN (IMPORTANT)
+================================================================================
+
+In the BFS code:
+  if (!visited[neighbor]) {          // OUTER CHECK (no lock)
+      #pragma omp critical {
+          if (!visited[neighbor]) {  // INNER CHECK (with lock)
+              visited[neighbor] = true;
+              q.push(neighbor);
+          }
+      }
+  }
+
+WHY TWO CHECKS?
+  Without outer check: Every neighbor access enters critical section.
+    → Massive contention, defeats parallelism.
+  Without inner check: Race condition.
+    → Thread A and B both see !visited[x]=true simultaneously.
+    → Both enter critical section (sequentially).
+    → Thread A marks visited[x]=true, enqueues x.
+    → Thread B sees visited[x]=true (inner check), skips.
+    → Correct! Only one enqueue.
+
+  The outer check is an optimization (fast path).
+  The inner check is for correctness (safety net).
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================

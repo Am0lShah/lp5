@@ -1,0 +1,512 @@
+================================================================================
+   PARALLEL REDUCTION USING OPENMP AND CUDA
+   Files: 3_parallel_reduction.cpp  &  3_parallel_reduction.cu
+   Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: WHAT IS PARALLEL REDUCTION?
+================================================================================
+
+Reduction is the process of combining all elements of an array into a
+single value using an associative operation (sum, min, max, product, etc.).
+
+SEQUENTIAL REDUCTION (sum example):
+  result = 0
+  for each element x in array:
+      result = result + x
+  → O(n) time, 1 thread
+
+PARALLEL REDUCTION:
+  Divide the array among multiple threads/processors.
+  Each thread computes a partial result on its chunk.
+  Combine partial results into the final answer.
+  → O(n/p) time with p processors (ideal speedup = p)
+
+TREE-BASED PARALLEL REDUCTION (used in CUDA version):
+  Round 1: n/2 pairs → n/2 partial sums
+  Round 2: n/4 pairs → n/4 partial sums
+  ...
+  Round log₂(n): 1 final result
+  → O(log n) time with n/2 processors
+
+This program has TWO implementations:
+  1. OpenMP version (3_parallel_reduction.cpp) — CPU parallel
+  2. CUDA version (3_parallel_reduction.cu) — GPU parallel
+
+
+================================================================================
+PART A: OPENMP VERSION (3_parallel_reduction.cpp)
+================================================================================
+
+================================================================================
+SECTION 2: OPENMP REDUCTION — HEADER AND SETUP
+================================================================================
+
+--------------------------------------------------
+#include<iostream>
+#include<omp.h>
+using namespace std;
+--------------------------------------------------
+
+iostream → cout for output
+omp.h    → OpenMP directives and runtime functions
+
+NOTE: The comment at the top warns:
+  "Windows does not support user defined reductions.
+   This program may not run on MSVC++ compilers for Windows.
+   Please use Linux Environment."
+
+WHY LINUX?
+  OpenMP reduction clauses for min/max are part of OpenMP 3.1+.
+  MSVC (Microsoft Visual C++) has limited OpenMP support.
+  GCC on Linux fully supports all OpenMP features.
+
+
+================================================================================
+SECTION 3: minval() — PARALLEL MINIMUM
+================================================================================
+
+--------------------------------------------------
+int minval(int arr[], int n){
+    int minval = arr[0];
+    #pragma omp parallel for reduction(min : minval)
+      for(int i = 0; i < n; i++){
+        if(arr[i] < minval) minval = arr[i];
+      }
+    return minval;
+}
+--------------------------------------------------
+
+int minval = arr[0]
+  → Initialize with the first element (safe starting value for minimum).
+  → WHY arr[0] and not INT_MAX? Either works, but arr[0] is simpler.
+
+#pragma omp parallel for reduction(min : minval)
+  → This single directive does all the parallel reduction work.
+
+WHAT reduction(min : minval) DOES:
+  1. Creates a PRIVATE copy of minval for each thread.
+     Each thread's copy is initialized to the identity value for min
+     (which is the largest possible int, INT_MAX).
+  2. Each thread computes the minimum of its assigned elements.
+  3. After all threads finish, OpenMP combines all private copies
+     using the min operation: final_minval = min(thread0_min, thread1_min, ...)
+  4. The result is stored back in the original minval variable.
+
+WHY REDUCTION INSTEAD OF CRITICAL?
+  Without reduction, you'd need:
+    #pragma omp critical
+    { if (arr[i] < minval) minval = arr[i]; }
+  This serializes all updates — defeats parallelism.
+  Reduction avoids contention by giving each thread its own copy.
+
+for(int i = 0; i < n; i++)
+  → Iterates over all n elements.
+  → OpenMP distributes iterations across threads automatically.
+
+if(arr[i] < minval) minval = arr[i]
+  → Each thread updates its private minval if it finds a smaller value.
+
+return minval
+  → Returns the globally minimum value after reduction.
+
+
+================================================================================
+SECTION 4: maxval() — PARALLEL MAXIMUM
+================================================================================
+
+--------------------------------------------------
+int maxval(int arr[], int n){
+    int maxval = arr[0];
+    #pragma omp parallel for reduction(max : maxval)
+      for(int i = 0; i < n; i++){
+        if(arr[i] > maxval) maxval = arr[i];
+      }
+    return maxval;
+}
+--------------------------------------------------
+
+Identical structure to minval() but uses:
+  reduction(max : maxval) → Each thread finds its local max.
+  if(arr[i] > maxval)     → Update if current element is larger.
+
+OpenMP combines thread-local maxima using max operation.
+
+
+================================================================================
+SECTION 5: sum() — PARALLEL SUM
+================================================================================
+
+--------------------------------------------------
+int sum(int arr[], int n){
+    int sum = 0;
+    #pragma omp parallel for reduction(+ : sum)
+      for(int i = 0; i < n; i++){
+        sum += arr[i];
+      }
+    return sum;
+}
+--------------------------------------------------
+
+int sum = 0
+  → Initialize to 0 (identity element for addition).
+
+reduction(+ : sum)
+  → Each thread gets a private copy of sum, initialized to 0.
+  → Each thread accumulates its partial sum.
+  → Final sum = sum of all thread partial sums.
+
+sum += arr[i]
+  → Each thread adds its assigned elements to its private sum.
+
+EXAMPLE with 4 threads on arr=[1,2,3,4,5,6,7,8]:
+  Thread 0: sum = 1+2 = 3
+  Thread 1: sum = 3+4 = 7
+  Thread 2: sum = 5+6 = 11
+  Thread 3: sum = 7+8 = 15
+  Final: 3+7+11+15 = 36 ✓
+
+
+================================================================================
+SECTION 6: average() — PARALLEL AVERAGE
+================================================================================
+
+--------------------------------------------------
+double average(int arr[], int n){
+    return (double)sum(arr, n) / n;
+}
+--------------------------------------------------
+
+Calls the parallel sum() function, then divides by n.
+(double) cast ensures floating-point division (not integer division).
+
+Example: sum=15, n=5 → average = 15.0/5 = 3.0
+
+
+================================================================================
+SECTION 7: main() — OPENMP VERSION
+================================================================================
+
+--------------------------------------------------
+int main(){
+    int n = 5;
+    int arr[] = {1,2,3,4,5};
+    cout << "The minimum value is: " << minval(arr, n) << '\n';
+    cout << "The maximum value is: " << maxval(arr, n) << '\n';
+    cout << "The summation is: " << sum(arr, n) << '\n';
+    cout << "The average is: " << average(arr, n) << '\n';
+    return 0;
+}
+--------------------------------------------------
+
+Simple test with arr = {1, 2, 3, 4, 5}:
+
+EXPECTED OUTPUT:
+  The minimum value is: 1
+  The maximum value is: 5
+  The summation is: 15
+  The average is: 3
+
+COMPILE AND RUN:
+  g++ -fopenmp 3_parallel_reduction.cpp -o reduction
+  ./reduction
+
+
+================================================================================
+PART B: CUDA VERSION (3_parallel_reduction.cu)
+================================================================================
+
+================================================================================
+SECTION 8: CUDA PARALLEL REDUCTION — OVERVIEW
+================================================================================
+
+The CUDA version implements the same operations (sum, min, max) but runs
+on the GPU using thousands of parallel threads.
+
+KEY CUDA CONCEPTS USED:
+  - __global__ kernel functions (run on GPU)
+  - Shared memory (__shared__) for fast intra-block communication
+  - Thread synchronization (__syncthreads())
+  - Tree-based reduction pattern
+  - cudaMalloc, cudaMemcpy for GPU memory management
+
+CUDA EXECUTION MODEL:
+  - Threads are organized into blocks.
+  - All threads in a block share fast shared memory.
+  - Blocks are organized into a grid.
+  - Each thread has a unique ID: blockIdx.x * blockDim.x + threadIdx.x
+
+--------------------------------------------------
+#define BLOCK_SIZE 256
+--------------------------------------------------
+Each block has 256 threads. This is a common choice:
+  - Large enough to keep GPU busy
+  - Small enough to fit in shared memory
+  - Must be a power of 2 for the tree reduction to work correctly
+
+
+================================================================================
+SECTION 9: reduceSum() — CUDA SUM KERNEL
+================================================================================
+
+--------------------------------------------------
+__global__ void reduceSum(int *input, int *output, int n) {
+    __shared__ int sdata[BLOCK_SIZE];
+
+    int tid = threadIdx.x;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+
+    sdata[tid] = (i < n) ? input[i] : 0;
+    __syncthreads();
+
+    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+        if (tid < s)
+            sdata[tid] += sdata[tid + s];
+        __syncthreads();
+    }
+
+    if (tid == 0)
+        output[blockIdx.x] = sdata[0];
+}
+--------------------------------------------------
+
+__global__
+  → This function runs on the GPU (device).
+  → Called from CPU (host) with <<<gridSize, blockSize>>> syntax.
+
+__shared__ int sdata[BLOCK_SIZE]
+  → Shared memory array — shared among all threads in the SAME block.
+  → Much faster than global GPU memory (like L1 cache).
+  → Each block has its own copy of sdata[256].
+
+int tid = threadIdx.x
+  → Thread ID within the block (0 to 255).
+
+int i = blockIdx.x * blockDim.x + threadIdx.x
+  → Global thread ID across all blocks.
+  → blockIdx.x = block number, blockDim.x = 256, threadIdx.x = local ID.
+  → Example: Block 2, Thread 5 → i = 2*256 + 5 = 517.
+
+sdata[tid] = (i < n) ? input[i] : 0
+  → Each thread loads ONE element from global memory into shared memory.
+  → If i >= n (out of bounds), load 0 (identity for sum).
+  → Ternary operator: condition ? value_if_true : value_if_false.
+
+__syncthreads()
+  → BARRIER: All threads in the block must reach this point before any
+    thread continues.
+  → Ensures all data is loaded into sdata before reduction begins.
+  → Critical for correctness — without it, some threads might start
+    reducing before others have loaded their data.
+
+TREE REDUCTION LOOP:
+  for (int s = blockDim.x / 2; s > 0; s >>= 1)
+    → s starts at 128, then 64, 32, 16, 8, 4, 2, 1.
+    → s >>= 1 is equivalent to s = s / 2 (right bit shift).
+
+  if (tid < s)
+      sdata[tid] += sdata[tid + s]
+    → Only the first s threads do work.
+    → Thread 0 adds sdata[0] + sdata[128]
+    → Thread 1 adds sdata[1] + sdata[129]
+    → ...
+    → Thread 127 adds sdata[127] + sdata[255]
+
+  __syncthreads()
+    → Wait for all additions to complete before next round.
+
+VISUAL EXAMPLE (8 elements, BLOCK_SIZE=8):
+  Initial: [3, 1, 4, 1, 5, 9, 2, 6]
+  s=4: [3+5, 1+9, 4+2, 1+6, 5, 9, 2, 6] = [8, 10, 6, 7, ...]
+  s=2: [8+6, 10+7, 6, 7, ...] = [14, 17, ...]
+  s=1: [14+17, ...] = [31, ...]
+  Result: sdata[0] = 31 ✓ (3+1+4+1+5+9+2+6 = 31)
+
+if (tid == 0)
+    output[blockIdx.x] = sdata[0]
+  → Only thread 0 writes the block's partial sum to global output.
+  → Each block produces ONE partial sum.
+  → The CPU then sums all partial sums to get the final result.
+
+
+================================================================================
+SECTION 10: reduceMin() — CUDA MIN KERNEL
+================================================================================
+
+--------------------------------------------------
+__global__ void reduceMin(int *input, int *output, int n) {
+    __shared__ int sdata[BLOCK_SIZE];
+
+    int tid = threadIdx.x;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+
+    sdata[tid] = (i < n) ? input[i] : INT_MAX;
+    __syncthreads();
+
+    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+        if (tid < s)
+            if (sdata[tid + s] < sdata[tid])
+                sdata[tid] = sdata[tid + s];
+        __syncthreads();
+    }
+
+    if (tid == 0)
+        output[blockIdx.x] = sdata[0];
+}
+--------------------------------------------------
+
+sdata[tid] = (i < n) ? input[i] : INT_MAX
+  → Out-of-bounds threads load INT_MAX (identity for min).
+  → INT_MAX won't affect the minimum result.
+  → Defined in <limits.h>.
+
+if (sdata[tid + s] < sdata[tid])
+    sdata[tid] = sdata[tid + s]
+  → Keep the smaller of the two values.
+  → Same tree structure as sum, but operation is min instead of +.
+
+
+================================================================================
+SECTION 11: reduceMax() — CUDA MAX KERNEL
+================================================================================
+
+--------------------------------------------------
+__global__ void reduceMax(int *input, int *output, int n) {
+    __shared__ int sdata[BLOCK_SIZE];
+    ...
+    sdata[tid] = (i < n) ? input[i] : INT_MIN;
+    ...
+    if (sdata[tid + s] > sdata[tid])
+        sdata[tid] = sdata[tid + s];
+    ...
+}
+--------------------------------------------------
+
+sdata[tid] = (i < n) ? input[i] : INT_MIN
+  → Out-of-bounds threads load INT_MIN (identity for max).
+  → INT_MIN won't affect the maximum result.
+
+if (sdata[tid + s] > sdata[tid])
+    sdata[tid] = sdata[tid + s]
+  → Keep the larger of the two values.
+
+
+================================================================================
+SECTION 12: main() — CUDA VERSION
+================================================================================
+
+--------------------------------------------------
+int main() {
+    int n = 1024;
+    int h_input[n];
+
+    for (int i = 0; i < n; i++)
+        h_input[i] = i + 1;  // arr = [1, 2, 3, ..., 1024]
+--------------------------------------------------
+
+n = 1024 elements: [1, 2, 3, ..., 1024]
+Expected results:
+  Min = 1
+  Max = 1024
+  Sum = 1024 * 1025 / 2 = 524,800
+  Average = 512.5
+
+--------------------------------------------------
+    int *d_input, *d_output;
+    int gridSize = (n + BLOCK_SIZE - 1) / BLOCK_SIZE;
+
+    cudaMalloc(&d_input, n * sizeof(int));
+    cudaMalloc(&d_output, gridSize * sizeof(int));
+
+    cudaMemcpy(d_input, h_input, n * sizeof(int), cudaMemcpyHostToDevice);
+--------------------------------------------------
+
+int gridSize = (n + BLOCK_SIZE - 1) / BLOCK_SIZE
+  → Ceiling division: how many blocks needed for n elements.
+  → n=1024, BLOCK_SIZE=256 → gridSize = (1024+255)/256 = 4 blocks.
+  → Formula ensures all elements are covered even if n % BLOCK_SIZE != 0.
+
+cudaMalloc(&d_input, n * sizeof(int))
+  → Allocates n integers on the GPU (device memory).
+  → d_ prefix convention: device pointer.
+  → h_ prefix convention: host (CPU) pointer.
+
+cudaMalloc(&d_output, gridSize * sizeof(int))
+  → Allocates space for partial results (one per block).
+  → 4 blocks → 4 partial results.
+
+cudaMemcpy(d_input, h_input, n * sizeof(int), cudaMemcpyHostToDevice)
+  → Copies data from CPU memory to GPU memory.
+  → cudaMemcpyHostToDevice: direction flag.
+
+--------------------------------------------------
+    // SUM
+    reduceSum<<<gridSize, BLOCK_SIZE>>>(d_input, d_output, n);
+    cudaMemcpy(h_output, d_output, gridSize * sizeof(int), cudaMemcpyDeviceToHost);
+
+    int sum = 0;
+    for (int i = 0; i < gridSize; i++) sum += h_output[i];
+--------------------------------------------------
+
+reduceSum<<<gridSize, BLOCK_SIZE>>>(...)
+  → Launches the CUDA kernel.
+  → <<<gridSize, BLOCK_SIZE>>> = <<<4, 256>>> = 4 blocks × 256 threads = 1024 threads.
+  → Each thread handles one element.
+
+cudaMemcpy(..., cudaMemcpyDeviceToHost)
+  → Copies partial results from GPU back to CPU.
+
+int sum = 0; for (...) sum += h_output[i]
+  → CPU sums the 4 partial results to get the final sum.
+  → This is a two-level reduction: GPU reduces within blocks, CPU reduces across blocks.
+
+SAME PATTERN for MIN and MAX:
+  Launch kernel → copy results to CPU → CPU combines partial results.
+
+--------------------------------------------------
+    float avg = (float)sum / n;
+
+    printf("Min = %d\n", min);
+    printf("Max = %d\n", max);
+    printf("Sum = %d\n", sum);
+    printf("Average = %.2f\n", avg);
+--------------------------------------------------
+
+EXPECTED OUTPUT:
+  Min = 1
+  Max = 1024
+  Sum = 524800
+  Average = 512.50
+
+--------------------------------------------------
+    cudaFree(d_input);
+    cudaFree(d_output);
+--------------------------------------------------
+
+cudaFree() → Releases GPU memory. Always free what you allocate.
+
+
+================================================================================
+SECTION 13: OPENMP vs CUDA COMPARISON
+================================================================================
+
+  Property          | OpenMP (CPU)           | CUDA (GPU)
+  ------------------|------------------------|---------------------------
+  Hardware          | Multi-core CPU         | GPU (thousands of cores)
+  Threads           | 4-64 typical           | 1024+ per block, many blocks
+  Programming Model | Shared memory, pragmas | Kernel functions, explicit memory
+  Reduction Method  | reduction() clause     | Tree-based shared memory
+  Ease of Use       | Very easy              | More complex
+  Best For          | General computation    | Massively parallel data
+  Memory            | Unified CPU RAM        | Separate GPU VRAM
+  Data Transfer     | None needed            | cudaMemcpy required
+
+COMPILE COMMANDS:
+  OpenMP: g++ -fopenmp 3_parallel_reduction.cpp -o reduction_omp
+  CUDA:   nvcc 3_parallel_reduction.cu -o reduction_cuda
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================

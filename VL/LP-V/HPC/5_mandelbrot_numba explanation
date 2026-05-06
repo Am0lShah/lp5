@@ -1,0 +1,474 @@
+================================================================================
+   MANDELBROT SET VISUALIZATION USING CUDA NUMBA (GPU vs CPU)
+   File: 5_mandelbrot_numba.py
+   Complete Line-by-Line Code Explanation & In-Depth Analysis
+================================================================================
+
+================================================================================
+SECTION 1: WHAT IS THE MANDELBROT SET?
+================================================================================
+
+The Mandelbrot set is a famous fractal in mathematics, defined in the
+complex number plane. It produces infinitely complex, self-similar patterns.
+
+MATHEMATICAL DEFINITION:
+  For each complex number c = (real + imag*i):
+  Define the sequence: z₀ = 0, z_{n+1} = z_n² + c
+
+  A point c is IN the Mandelbrot set if |z_n| never exceeds 2 (stays bounded).
+  A point c is OUTSIDE if |z_n| > 2 at some iteration n.
+
+  The "escape count" (how many iterations before |z| > 2) determines the color.
+  Points that never escape (in the set) are colored black.
+  Points that escape quickly get bright colors.
+
+WHY IS IT COMPUTATIONALLY INTENSIVE?
+  For an 800×800 image: 640,000 pixels.
+  Each pixel requires up to max_iter=100 iterations.
+  Total: up to 64,000,000 complex number operations.
+  → Perfect for GPU parallelism: each pixel is independent!
+
+COMPLEX NUMBER ARITHMETIC (without complex type):
+  c = c_real + c_imag*i
+  z = z_real + z_imag*i
+
+  z² = (z_real + z_imag*i)² = z_real² - z_imag² + 2*z_real*z_imag*i
+  z² + c = (z_real² - z_imag² + c_real) + (2*z_real*z_imag + c_imag)*i
+
+  |z|² = z_real² + z_imag²
+  |z| > 2 ↔ |z|² > 4 (avoids sqrt computation)
+
+
+================================================================================
+SECTION 2: IMPORTS
+================================================================================
+
+--------------------------------------------------
+import numpy as np
+import matplotlib.pyplot as plt
+from numba import cuda
+import time
+--------------------------------------------------
+
+numpy as np
+  → Numerical arrays. Used for creating the image array and grid calculations.
+
+matplotlib.pyplot as plt
+  → Visualization. Displays the Mandelbrot set as a colored image.
+
+from numba import cuda
+  → Numba's CUDA JIT compiler.
+  → Allows writing GPU kernels in Python (instead of C/C++).
+  → @cuda.jit decorator compiles Python functions to GPU machine code.
+  → WHY Numba: Write GPU code in Python without learning CUDA C.
+
+import time
+  → time.time() for measuring CPU and GPU execution times.
+
+
+================================================================================
+SECTION 3: CUDA KERNEL — mandelbrot_kernel()
+================================================================================
+
+--------------------------------------------------
+@cuda.jit
+def mandelbrot_kernel(min_x, max_x, min_y, max_y, image, max_iter):
+    height = image.shape[0]
+    width = image.shape[1]
+
+    x, y = cuda.grid(2)
+
+    if x < width and y < height:
+        real = min_x + x * (max_x - min_x) / width
+        imag = min_y + y * (max_y - min_y) / height
+
+        c_real = real
+        c_imag = imag
+
+        z_real = 0.0
+        z_imag = 0.0
+
+        count = 0
+
+        while (z_real*z_real + z_imag*z_imag <= 4.0 and count < max_iter):
+            temp = z_real*z_real - z_imag*z_imag + c_real
+            z_imag = 2.0*z_real*z_imag + c_imag
+            z_real = temp
+            count += 1
+
+        image[y, x] = count
+--------------------------------------------------
+
+@cuda.jit
+  → Numba decorator that compiles this Python function as a CUDA kernel.
+  → The function runs on the GPU, called from CPU.
+  → Equivalent to __global__ in CUDA C.
+
+PARAMETERS:
+  min_x, max_x → X-axis range of the complex plane (-2.0 to 1.0)
+  min_y, max_y → Y-axis range of the complex plane (-1.5 to 1.5)
+  image        → 2D NumPy array on GPU (height × width), stores escape counts
+  max_iter     → Maximum iterations before declaring a point "in the set"
+
+height = image.shape[0]
+width  = image.shape[1]
+  → Get image dimensions from the array shape.
+  → shape[0] = rows = height, shape[1] = columns = width.
+
+x, y = cuda.grid(2)
+  → Gets the 2D global thread coordinates.
+  → Equivalent to CUDA C:
+      x = blockIdx.x * blockDim.x + threadIdx.x  (column)
+      y = blockIdx.y * blockDim.y + threadIdx.y  (row)
+  → cuda.grid(2) is Numba's shorthand for 2D grid indexing.
+  → Each thread handles ONE pixel at position (x, y).
+
+if x < width and y < height:
+  → Bounds check. Prevents out-of-bounds memory access.
+  → The number of threads may exceed image dimensions.
+
+PIXEL TO COMPLEX NUMBER MAPPING:
+  real = min_x + x * (max_x - min_x) / width
+  imag = min_y + y * (max_y - min_y) / height
+
+  → Maps pixel coordinates (x, y) to complex plane coordinates (real, imag).
+  → Linear interpolation between min and max values.
+
+  EXAMPLE (width=800, x=400):
+    real = -2.0 + 400 * (1.0 - (-2.0)) / 800
+         = -2.0 + 400 * 3.0 / 800
+         = -2.0 + 1.5 = -0.5
+
+  → Pixel (0,0) maps to (-2.0, -1.5) — top-left of complex plane.
+  → Pixel (799,799) maps to (1.0, 1.5) — bottom-right.
+
+c_real = real
+c_imag = imag
+  → c is the complex number for this pixel. It stays constant.
+
+z_real = 0.0
+z_imag = 0.0
+  → z starts at 0 (z₀ = 0).
+
+count = 0
+  → Iteration counter.
+
+MANDELBROT ITERATION LOOP:
+  while (z_real*z_real + z_imag*z_imag <= 4.0 and count < max_iter):
+
+  z_real*z_real + z_imag*z_imag
+    → |z|² = z_real² + z_imag²
+    → Checking |z|² <= 4 is equivalent to |z| <= 2 (avoids sqrt).
+
+  count < max_iter
+    → Stop after max_iter iterations even if z hasn't escaped.
+    → Points that reach max_iter are considered "in the set".
+
+  INSIDE THE LOOP:
+    temp = z_real*z_real - z_imag*z_imag + c_real
+      → New z_real = Re(z²) + c_real = z_real² - z_imag² + c_real
+
+    z_imag = 2.0*z_real*z_imag + c_imag
+      → New z_imag = Im(z²) + c_imag = 2*z_real*z_imag + c_imag
+      → Uses OLD z_real (before update), so temp is computed first.
+
+    z_real = temp
+      → Update z_real with the new value.
+
+    count += 1
+      → Increment iteration counter.
+
+  WHY temp?
+    We need the OLD z_real to compute the new z_imag.
+    If we updated z_real first, the z_imag calculation would use the
+    new z_real instead of the old one → wrong result.
+    temp stores the new z_real while we compute z_imag with old z_real.
+
+image[y, x] = count
+  → Store the escape count for this pixel.
+  → count = max_iter → pixel is in the set (colored black/dark).
+  → count = 1 → pixel escaped immediately (colored bright).
+  → The escape count determines the color in the final image.
+
+
+================================================================================
+SECTION 4: CPU VERSION — mandelbrot_cpu()
+================================================================================
+
+--------------------------------------------------
+def mandelbrot_cpu(min_x, max_x, min_y, max_y, width, height, max_iter):
+    image = np.zeros((height, width), dtype=np.uint8)
+
+    for y in range(height):
+        for x in range(width):
+            real = min_x + x * (max_x - min_x) / width
+            imag = min_y + y * (max_y - min_y) / height
+
+            z_real, z_imag = 0.0, 0.0
+            count = 0
+
+            while (z_real*z_real + z_imag*z_imag <= 4.0 and count < max_iter):
+                temp = z_real*z_real - z_imag*z_imag + real
+                z_imag = 2.0*z_real*z_imag + imag
+                z_real = temp
+                count += 1
+
+            image[y, x] = count
+
+    return image
+--------------------------------------------------
+
+PURPOSE : Sequential CPU implementation for comparison with GPU version.
+
+np.zeros((height, width), dtype=np.uint8)
+  → Creates a 2D array of zeros.
+  → dtype=np.uint8: 8-bit unsigned integer (0-255).
+  → max_iter=100 fits in uint8 (max 255).
+
+NESTED LOOPS:
+  for y in range(height):    → 800 iterations
+      for x in range(width): → 800 iterations
+  → Total: 800 × 800 = 640,000 pixels processed SEQUENTIALLY.
+  → Each pixel: up to 100 iterations.
+  → Total operations: up to 64,000,000.
+
+The algorithm is identical to the GPU kernel, but runs on one CPU core.
+
+WHY COMPARE CPU vs GPU?
+  The Mandelbrot set is "embarrassingly parallel" — each pixel is
+  completely independent. This makes it ideal for GPU acceleration.
+  The speedup demonstrates the power of GPU parallelism.
+
+
+================================================================================
+SECTION 5: MAIN PROGRAM — SETUP AND EXECUTION
+================================================================================
+
+--------------------------------------------------
+width, height = 800, 800
+max_iter = 100
+
+min_x, max_x = -2.0, 1.0
+min_y, max_y = -1.5, 1.5
+--------------------------------------------------
+
+width, height = 800, 800
+  → Image resolution: 800×800 pixels = 640,000 pixels total.
+
+max_iter = 100
+  → Maximum iterations per pixel.
+  → Higher = more detail but slower.
+  → 100 is a good balance for visualization.
+
+min_x, max_x = -2.0, 1.0
+min_y, max_y = -1.5, 1.5
+  → The region of the complex plane to visualize.
+  → This range captures the entire Mandelbrot set.
+  → The set fits within the circle |c| ≤ 2.
+
+
+================================================================================
+SECTION 6: CPU EXECUTION AND TIMING
+================================================================================
+
+--------------------------------------------------
+start = time.time()
+cpu_image = mandelbrot_cpu(min_x, max_x, min_y, max_y, width, height, max_iter)
+cpu_time = time.time() - start
+
+print("CPU Time:", cpu_time)
+--------------------------------------------------
+
+time.time()
+  → Returns current time in seconds (float).
+  → Difference gives elapsed wall-clock time.
+
+cpu_image
+  → 800×800 NumPy array with escape counts for each pixel.
+
+TYPICAL CPU TIME: 10-60 seconds (pure Python is slow).
+  Python loops are much slower than C/C++ loops.
+  NumPy vectorization or Numba JIT would be faster, but this shows
+  the baseline sequential performance.
+
+
+================================================================================
+SECTION 7: GPU EXECUTION AND TIMING
+================================================================================
+
+--------------------------------------------------
+image_gpu = np.zeros((height, width), dtype=np.uint8)
+
+d_image = cuda.to_device(image_gpu)
+--------------------------------------------------
+
+image_gpu = np.zeros((height, width), dtype=np.uint8)
+  → Creates empty 800×800 array on CPU.
+
+cuda.to_device(image_gpu)
+  → Copies the array from CPU to GPU memory.
+  → Returns a device array (d_image) that lives on the GPU.
+  → Equivalent to cudaMalloc + cudaMemcpy in CUDA C.
+
+--------------------------------------------------
+threadsperblock = (16, 16)
+blockspergrid_x = int(np.ceil(width / threadsperblock[0]))
+blockspergrid_y = int(np.ceil(height / threadsperblock[1]))
+--------------------------------------------------
+
+threadsperblock = (16, 16)
+  → 16×16 = 256 threads per block (2D layout).
+  → WHY 16×16: Common choice for 2D problems.
+    Fits in shared memory, good GPU occupancy.
+    16 is a multiple of the warp size (32), so no warp waste.
+
+blockspergrid_x = ceil(800 / 16) = 50 blocks in x-direction.
+blockspergrid_y = ceil(800 / 16) = 50 blocks in y-direction.
+Total blocks: 50 × 50 = 2,500 blocks.
+Total threads: 2,500 × 256 = 640,000 threads.
+→ One thread per pixel!
+
+np.ceil()
+  → Ceiling function: rounds up to nearest integer.
+  → Ensures enough blocks even if width/height isn't divisible by 16.
+
+--------------------------------------------------
+start = time.time()
+
+mandelbrot_kernel[(blockspergrid_x, blockspergrid_y), threadsperblock](
+    min_x, max_x, min_y, max_y, d_image, max_iter
+)
+
+cuda.synchronize()
+
+gpu_time = time.time() - start
+--------------------------------------------------
+
+mandelbrot_kernel[(blockspergrid_x, blockspergrid_y), threadsperblock](...)
+  → Numba CUDA kernel launch syntax.
+  → [(50, 50), (16, 16)]: grid of 50×50 blocks, each with 16×16 threads.
+  → Equivalent to CUDA C: kernel<<<dim3(50,50), dim3(16,16)>>>(...)
+  → Launches 640,000 GPU threads simultaneously.
+
+cuda.synchronize()
+  → Waits for ALL GPU threads to finish.
+  → WHY: GPU kernel launches are ASYNCHRONOUS — CPU continues immediately.
+    Without synchronize(), time.time() would measure launch time, not
+    execution time.
+  → Ensures accurate timing measurement.
+
+TYPICAL GPU TIME: 0.01 - 0.5 seconds.
+SPEEDUP: CPU_time / GPU_time → often 50x-500x faster on GPU.
+
+--------------------------------------------------
+gpu_image = d_image.copy_to_host()
+--------------------------------------------------
+
+copy_to_host()
+  → Copies the computed image from GPU memory back to CPU memory.
+  → Equivalent to cudaMemcpy DeviceToHost in CUDA C.
+  → Returns a regular NumPy array.
+
+
+================================================================================
+SECTION 8: VISUALIZATION
+================================================================================
+
+--------------------------------------------------
+plt.imshow(gpu_image, cmap='hot')
+plt.title("Mandelbrot Set (CUDA Numba)")
+plt.colorbar()
+plt.show()
+--------------------------------------------------
+
+plt.imshow(gpu_image, cmap='hot')
+  → Displays the 2D array as an image.
+  → cmap='hot': Color map — black (0) → red → yellow → white (100).
+    Points in the set (count=100) appear white/bright.
+    Points that escape quickly appear dark/black.
+  → Other colormaps: 'inferno', 'plasma', 'viridis', 'Blues'.
+
+plt.colorbar()
+  → Adds a color scale bar showing the mapping from count to color.
+
+WHAT THE IMAGE LOOKS LIKE:
+  - The main "cardioid" shape in the center is the Mandelbrot set.
+  - Surrounding it are intricate, infinitely detailed fractal patterns.
+  - Colors represent how quickly points escape to infinity.
+  - The boundary between inside and outside is infinitely complex.
+
+
+================================================================================
+SECTION 9: PERFORMANCE ANALYSIS
+================================================================================
+
+SEQUENTIAL CPU (Python):
+  640,000 pixels × 100 iterations = 64,000,000 operations
+  Python: ~10-60 seconds (slow due to interpreter overhead)
+
+GPU (CUDA Numba):
+  640,000 threads run in parallel
+  Each thread: up to 100 iterations
+  GPU: ~0.01-0.5 seconds
+
+THEORETICAL SPEEDUP:
+  A modern GPU has 2,000-10,000 CUDA cores.
+  For 640,000 pixels: 640,000 / 2,000 = 320 "rounds" of parallel work.
+  Each round takes ~100 iterations.
+  Speedup ≈ 2,000 / 1 = 2,000x (theoretical maximum).
+  Practical speedup: 50x-500x (limited by memory bandwidth, overhead).
+
+WHY MANDELBROT IS IDEAL FOR GPU:
+  1. Embarrassingly parallel: each pixel is independent.
+  2. Same computation for every pixel (no branching divergence issues).
+  3. No communication between pixels needed.
+  4. Large dataset: 640,000 pixels keeps GPU busy.
+
+
+================================================================================
+SECTION 10: NUMBA CUDA vs CUDA C COMPARISON
+================================================================================
+
+  Feature           | Numba CUDA (Python)    | CUDA C/C++
+  ------------------|------------------------|---------------------------
+  Language          | Python                 | C/C++
+  Kernel decorator  | @cuda.jit              | __global__
+  Grid launch       | kernel[grid, block]()  | kernel<<<grid, block>>>()
+  Thread index      | cuda.grid(2)           | blockIdx.x*blockDim.x+threadIdx.x
+  Memory alloc      | cuda.to_device()       | cudaMalloc()
+  Memory copy       | .copy_to_host()        | cudaMemcpy()
+  Synchronize       | cuda.synchronize()     | cudaDeviceSynchronize()
+  Ease of use       | Easy (Python)          | More complex (C++)
+  Performance       | Slightly slower        | Fastest
+  Compilation       | JIT (first run slow)   | Ahead-of-time (nvcc)
+
+JIT = Just-In-Time compilation.
+  First call to the kernel compiles it to GPU machine code.
+  Subsequent calls use the cached compiled version.
+  This is why the first GPU run may seem slow.
+
+
+================================================================================
+SECTION 11: HOW TO RUN
+================================================================================
+
+REQUIREMENTS:
+  pip install numba numpy matplotlib
+  NVIDIA GPU with CUDA support
+  CUDA Toolkit installed
+
+RUN:
+  python 5_mandelbrot_numba.py
+
+OUTPUT:
+  CPU Time: [seconds]
+  GPU Time: [seconds]
+  [Mandelbrot set image displayed]
+
+NOTE: If no NVIDIA GPU is available, the GPU section will fail.
+  You can run only the CPU section for testing.
+
+
+================================================================================
+END OF EXPLANATION
+================================================================================
